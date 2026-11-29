@@ -3,7 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TroupeError, fail } from './errors.mjs';
-import { LEVELS, ROLE_NAMES } from './roles.mjs';
+import { loadCapabilities } from './capabilities.mjs';
+import { isRequestedLevel, ROLE_NAMES } from './roles.mjs';
+import { resolveRouteLevel } from './router.mjs';
 
 export const PLUGIN_ROOT = fileURLToPath(new URL('../', import.meta.url));
 export const DEFAULT_CONFIG_PATH = path.join(PLUGIN_ROOT, 'config', 'default.json');
@@ -27,13 +29,15 @@ function secretIssues(value, at = '$') {
 
 export function deepMerge(base, override) {
   if (!isObject(base) || !isObject(override)) return override === undefined ? base : override;
-  const result = { ...base };
+  const result = new Map(Object.entries(base));
   for (const [key, value] of Object.entries(override)) {
-    if (value === null) delete result[key];
-    else if (isObject(value) && isObject(result[key])) result[key] = deepMerge(result[key], value);
-    else result[key] = value;
+    if (value === null) result.delete(key);
+    else if (isObject(value)) {
+      const previous = result.get(key);
+      result.set(key, deepMerge(isObject(previous) ? previous : {}, value));
+    } else result.set(key, value);
   }
-  return result;
+  return Object.fromEntries(result);
 }
 
 export function readJson(file, { optional = false } = {}) {
@@ -57,7 +61,13 @@ export function userConfigPath(explicitPath) {
   return defaultUserConfigPath();
 }
 
-export function validateConfig(config) {
+export function isModelId(value) {
+  // The host strips enclosing quotes but does not decode JSON/YAML escapes.
+  return typeof value === 'string' && !/[\s$"\\\p{Cc}\p{Cs}]/u.test(value)
+    && value.includes('/') && value.split('/').every(Boolean);
+}
+
+export function validateConfig(config, capabilities = loadCapabilities()) {
   const issues = [];
   if (!isObject(config)) return ['配置顶层必须是对象'];
   if (config.schemaVersion !== 1) issues.push('schemaVersion 必须为 1');
@@ -78,8 +88,8 @@ export function validateConfig(config) {
     for (const key of Object.keys(slot)) {
       if (!['model', 'multimodal', 'label'].includes(key)) issues.push(`槽位 ${id} 含未知字段 ${key}`);
     }
-    if (typeof slot.model !== 'string' || !slot.model.includes('/') || /[\s$]/.test(slot.model)) {
-      issues.push(`槽位 ${id}.model 必须是 provider/model，思考档位由角色单独配置`);
+    if (!isModelId(slot.model)) {
+      issues.push(`槽位 ${id}.model 必须是可安全写入档案的 provider/model，不含空白、控制字符、双引号、反斜杠或 $`);
     }
     if (slot.multimodal !== undefined && typeof slot.multimodal !== 'boolean') {
       issues.push(`槽位 ${id}.multimodal 必须是布尔值`);
@@ -97,31 +107,45 @@ export function validateConfig(config) {
       continue;
     }
     for (const key of Object.keys(roleConfig)) {
-      if (!['slots', 'level'].includes(key)) issues.push(`角色 ${role} 含未知字段 ${key}`);
+      if (!['slots', 'level', 'slotLevels'].includes(key)) issues.push(`角色 ${role} 含未知字段 ${key}`);
     }
-    if (roleConfig.level !== undefined && !LEVELS.includes(roleConfig.level)) issues.push(`角色 ${role} 的 level 无效`);
+    if (roleConfig.level !== undefined && !isRequestedLevel(roleConfig.level)) issues.push(`角色 ${role} 的 level 无效`);
+    if (roleConfig.slotLevels !== undefined && !isObject(roleConfig.slotLevels)) issues.push(`角色 ${role}.slotLevels 必须是对象`);
     if (!Array.isArray(roleConfig.slots)) {
       issues.push(`角色 ${role}.slots 必须是数组`);
       continue;
     }
     const seen = new Set();
     for (const id of roleConfig.slots) {
-      if (typeof id !== 'string' || !isObject(config.slots?.[id])) issues.push(`角色 ${role} 引用了不存在的槽位 ${id}`);
       if (seen.has(id)) issues.push(`角色 ${role} 重复引用槽位 ${id}`);
       seen.add(id);
       if (role === 'vision' && config.slots?.[id]?.multimodal !== true) issues.push(`视觉角色只能使用 multimodal=true 的槽位：${id}`);
+    }
+    // Stored overrides remain meaningful even while their slots are not routed.
+    for (const id of Object.keys(roleConfig.slotLevels ?? {})) seen.add(id);
+    for (const id of seen) {
+      if (typeof id !== 'string' || !Object.hasOwn(config.slots ?? {}, id) || !isObject(config.slots[id])) {
+        issues.push(`角色 ${role} 引用了不存在的槽位 ${id}`);
+        continue;
+      }
+      try {
+        resolveRouteLevel(role, roleConfig, id, config.slots[id].model, capabilities);
+      } catch (error) {
+        if (error.code !== 'INVALID_CONFIG') throw error;
+        issues.push(error.message);
+      }
     }
   }
   return issues;
 }
 
-export function assertValidConfig(config) {
-  const issues = validateConfig(config);
+export function assertValidConfig(config, capabilities) {
+  const issues = validateConfig(config, capabilities);
   if (issues.length) throw new TroupeError(`配置无效：\n- ${issues.join('\n- ')}`, 'INVALID_CONFIG');
   return config;
 }
 
-export function loadConfig({ configPath, projectDir = process.cwd(), includeProject = true } = {}) {
+export function loadConfig({ configPath, projectDir = process.cwd(), includeProject = true, capabilities } = {}) {
   const defaultPath = DEFAULT_CONFIG_PATH;
   const userPath = userConfigPath(configPath);
   const projectPath = includeProject && projectDir ? path.join(path.resolve(projectDir), '.zcode', 'dev-troupe.json') : null;
@@ -134,7 +158,7 @@ export function loadConfig({ configPath, projectDir = process.cwd(), includeProj
     if (secrets.length) throw new TroupeError(`${file}：${secrets.join('；')}`, 'CONFIG_SECRET');
   }
   const config = deepMerge(deepMerge(defaults, user ?? {}), project ?? {});
-  assertValidConfig(config);
+  assertValidConfig(config, capabilities);
   return {
     config,
     sources: { defaultPath, userPath, projectPath },
@@ -147,8 +171,8 @@ function emptyConfig() {
   return readJson(DEFAULT_CONFIG_PATH);
 }
 
-export function writeUserConfig(config, configPath, { createOnly = false } = {}) {
-  assertValidConfig(deepMerge(readJson(DEFAULT_CONFIG_PATH), config));
+export function writeUserConfig(config, configPath, { createOnly = false, capabilities } = {}) {
+  assertValidConfig(deepMerge(readJson(DEFAULT_CONFIG_PATH), config), capabilities);
   const target = userConfigPath(configPath);
   const directory = path.dirname(target);
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -185,22 +209,20 @@ export function writeUserConfig(config, configPath, { createOnly = false } = {})
   return target;
 }
 
-export function updateUserConfig({ configPath, mutate }) {
+export function updateUserConfig({ configPath, mutate, capabilities }) {
   const target = userConfigPath(configPath);
   const current = readJson(target, { optional: true }) ?? emptyConfig();
   const next = structuredClone(current);
   mutate(next);
-  const effective = deepMerge(readJson(DEFAULT_CONFIG_PATH), next);
-  assertValidConfig(effective);
-  writeUserConfig(next, target);
+  writeUserConfig(next, target, { capabilities });
   return next;
 }
 
-export function initConfig({ configPath } = {}) {
+export function initConfig({ configPath, capabilities } = {}) {
   const target = userConfigPath(configPath);
   if (fs.existsSync(target)) return { configPath: target, existing: true };
   try {
-    writeUserConfig(emptyConfig(), target, { createOnly: true });
+    writeUserConfig(emptyConfig(), target, { createOnly: true, capabilities });
   } catch (error) {
     if (error.code === 'CONFIG_EXISTS') return { configPath: target, existing: true };
     throw error;

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { initConfig, loadConfig } from './config.mjs';
+import { loadCapabilities } from './capabilities.mjs';
 import { doctorAgents, defaultAgentsDir, syncAgents } from './agents.mjs';
 import { inventory, pickRole, routeRole } from './router.mjs';
 import { listWorkflows, loadWorkflow, planWorkflow } from './workflow.mjs';
@@ -48,23 +49,35 @@ function parseArgs(argv) {
   return options;
 }
 
-function loadFor(options) {
-  return loadConfig({
+function loadFor(options, capabilities = loadCapabilities()) {
+  const loaded = loadConfig({
     configPath: options.config,
     projectDir: options.project,
     includeProject: !options['no-project'],
+    capabilities,
   });
+  return { ...loaded, capabilities };
 }
 
-function doctorReport(options) {
-  const loaded = loadFor(options);
+function formatLevel(config, route) {
+  const source = Object.hasOwn(config.roles[route.role].slotLevels ?? {}, route.slot) ? '槽位' : '岗位';
+  if (route.levelStatus === 'explicit') return `${source}已指定 ${route.level}`;
+  if (route.levelStatus === 'unverified') return `${source}已指定 ${route.level}（能力未知，未核实）`;
+  const setting = `${source} auto · 跟随宿主`;
+  if (route.level !== null) return `${setting}默认值 ${route.level}`;
+  if (route.levels === null) return `${setting}（能力未知）`;
+  return `${setting}（${route.levels.length ? '无已知默认值' : '模型无档位'}）`;
+}
+
+function doctorReport(options, capabilities) {
+  const loaded = loadFor(options, capabilities);
   const issues = [];
   const warnings = [];
   if (!loaded.hasUser) issues.push(`用户配置不存在：${loaded.sources.userPath}；请运行 troupe init`);
-  const items = inventory(loaded.config);
+  const items = inventory(loaded.config, loaded.capabilities);
   const disabledRoles = items.filter((item) => item.routes.length === 0).map((item) => item.role);
   if (disabledRoles.length === items.length) issues.push('所有角色都未配置模型；请先添加至少一个有效路由');
-  const agents = doctorAgents(loaded.config, options['agents-dir'] || defaultAgentsDir());
+  const agents = doctorAgents(loaded.config, options['agents-dir'] || defaultAgentsDir(), loaded.capabilities);
   issues.push(...agents.issues);
   warnings.push(...agents.warnings);
   return {
@@ -80,7 +93,7 @@ function doctorReport(options) {
   };
 }
 
-export async function runCli(argv, { stdout = process.stdout, stderr = process.stderr } = {}) {
+export async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, capabilities: injected } = {}) {
   const write = (text) => stdout.write(`${text}\n`);
   try {
     const options = parseArgs(argv);
@@ -150,7 +163,7 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
 
     if (command === 'init') {
       if (role) throw new Error('init 不接受位置参数');
-      const result = initConfig({ configPath: options.config });
+      const result = initConfig({ configPath: options.config, capabilities: injected });
       write(options.json
         ? JSON.stringify(result, null, 2)
         : `${result.existing ? '配置已存在，未覆盖' : '配置已创建'}：${result.configPath}`);
@@ -160,25 +173,26 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
 
     if (command === 'list') {
       if (role) throw new Error('list 不接受角色名');
-      const items = inventory(loadFor(options).config);
+      const { config, capabilities } = loadFor(options, injected);
+      const items = inventory(config, capabilities);
       if (options.json) write(JSON.stringify(items, null, 2));
       else for (const item of items) {
         write(`${item.role} · ${item.title}`);
         if (!item.routes.length) write('  (未配置)');
-        for (const route of item.routes) write(`  ${route.agent}  ${route.model}  ${route.level}`);
+        for (const route of item.routes) write(`  ${route.agent}  ${route.model}  ${formatLevel(config, route)}`);
       }
       return 0;
     }
 
     if (command === 'route' || command === 'pick') {
       if (!role) throw new Error(`${command} 需要角色名`);
-      const config = loadFor(options).config;
+      const { config, capabilities } = loadFor(options, injected);
       if (command === 'route') {
-        const routes = routeRole(config, role);
+        const routes = routeRole(config, role, capabilities);
         if (options.json) write(JSON.stringify(routes, null, 2));
-        else for (const route of routes) write(`${route.agent}\t${route.model}\t${route.level}`);
+        else for (const route of routes) write(`${route.agent}\t${route.model}\t${formatLevel(config, route)}`);
       } else {
-        const picked = pickRole(config, role);
+        const picked = pickRole(config, role, capabilities);
         write(options.json ? JSON.stringify(picked, null, 2) : picked.agent);
       }
       return 0;
@@ -186,8 +200,10 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
 
     if (command === 'sync') {
       if (role) throw new Error('sync 不接受位置参数');
+      const { config, capabilities } = loadFor(options, injected);
       const result = syncAgents({
-        config: loadFor(options).config,
+        config,
+        capabilities,
         agentsDir: options['agents-dir'] || defaultAgentsDir(),
         backupDir: options['backup-dir'],
       });
@@ -202,7 +218,7 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
 
     if (command === 'doctor') {
       if (role) throw new Error('doctor 不接受位置参数');
-      const report = doctorReport(options);
+      const report = doctorReport(options, injected);
       if (options.json) write(JSON.stringify(report, null, 2));
       else {
         write(`配置：${report.configPath}`);
@@ -221,6 +237,7 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
       const server = await startPanel({
         port: options.port === undefined ? 8787 : Number(options.port),
         configPath: options.config,
+        capabilities: injected,
         agentsDir: options['agents-dir'] || defaultAgentsDir(),
       });
       write(`面板已启动：http://127.0.0.1:${server.address().port} （不会自动打开浏览器；Ctrl+C 停止）`);

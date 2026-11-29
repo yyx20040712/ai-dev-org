@@ -1,4 +1,10 @@
-export const LEVELS = Object.freeze(['low', 'high', 'max']);
+import { isLevelToken } from './capabilities.mjs';
+
+export const AUTO_LEVEL = 'auto';
+
+export function isRequestedLevel(value) {
+  return value === AUTO_LEVEL || isLevelToken(value);
+}
 
 export const ROLE_DEFS = Object.freeze({
   research: {

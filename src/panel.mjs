@@ -4,7 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, updateUserConfig } from './config.mjs';
 import { inventory } from './router.mjs';
-import { assertRole, LEVELS } from './roles.mjs';
+import { assertRole, AUTO_LEVEL, isRequestedLevel } from './roles.mjs';
+import { loadCapabilities } from './capabilities.mjs';
 import { defaultAgentsDir, syncAgents } from './agents.mjs';
 
 const PANEL_HTML = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'panel', 'index.html');
@@ -43,35 +44,42 @@ function readBody(request) {
   });
 }
 
-function panelState(configPath) {
-  const loaded = loadConfig({ configPath, includeProject: false });
+function panelState(configPath, capabilities) {
+  const { config, sources } = loadConfig({ configPath, includeProject: false, capabilities });
   return {
-    configPath: loaded.sources.userPath,
-    levels: LEVELS,
-    slots: Object.entries(loaded.config.slots).map(([id, slot]) => ({ id, ...slot })),
-    roles: inventory(loaded.config).map((item) => ({
-      role: item.role,
-      title: item.title,
-      description: item.description,
-      level: item.routes[0]?.level ?? loaded.config.roles[item.role]?.level,
-      routes: item.routes.map((route) => ({
-        slot: route.slot,
-        agent: route.agent,
-        model: route.model,
-        label: route.label,
-        multimodal: route.multimodal,
+    configPath: sources.userPath,
+    slots: Object.entries(config.slots).map(([id, slot]) => ({ id, ...slot, levels: capabilities[slot.model]?.levels ?? null })),
+    roles: inventory(config, capabilities).map(({ role, title, description, routes }) => ({
+      role, title, description,
+      level: config.roles[role]?.level ?? AUTO_LEVEL,
+      slotLevels: config.roles[role]?.slotLevels ?? {},
+      routes: routes.map(({ slot, agent, model, label, multimodal, level, requestedLevel, levels, levelStatus }) => ({
+        slot, agent, model, label, multimodal, level, requestedLevel, levels, levelStatus,
       })),
     })),
   };
 }
 
-export function createPanelServer({ configPath, agentsDir = defaultAgentsDir() } = {}) {
+export function createPanelServer({ configPath, agentsDir = defaultAgentsDir(), capabilities: injected } = {}) {
+  const getCapabilities = () => injected ?? loadCapabilities();
   let writes = Promise.resolve();
   const enqueue = (operation) => {
     const result = writes.then(operation);
     writes = result.catch(() => {});
     return result;
   };
+
+  const updateRole = (role, edit) => enqueue(() => {
+    const capabilities = getCapabilities();
+    const result = updateUserConfig({
+      configPath, capabilities,
+      mutate(config) {
+        config.roles ??= {};
+        edit(config.roles[role] ??= { slots: [] });
+      },
+    });
+    return { ok: true, roles: result.roles[role], state: panelState(configPath, capabilities) };
+  });
 
   const server = http.createServer(async (request, response) => {
     try {
@@ -92,7 +100,7 @@ export function createPanelServer({ configPath, agentsDir = defaultAgentsDir() }
         return;
       }
       if (request.method === 'GET' && url.pathname === '/api/state') {
-        json(response, 200, panelState(configPath));
+        json(response, 200, panelState(configPath, getCapabilities()));
         return;
       }
       if (request.method !== 'POST') {
@@ -112,35 +120,38 @@ export function createPanelServer({ configPath, agentsDir = defaultAgentsDir() }
       if (url.pathname === '/api/order') {
         assertRole(body.role);
         if (!Array.isArray(body.slots)) throw new Error('slots 必须是数组');
-        const result = await enqueue(() => updateUserConfig({
-          configPath,
-          mutate(config) {
-            config.roles ??= {};
-            config.roles[body.role] ??= { level: 'high', slots: [] };
-            config.roles[body.role].slots = body.slots;
-          },
-        }));
-        json(response, 200, { ok: true, roles: result.roles[body.role], state: panelState(configPath) });
+        const result = await updateRole(body.role, (settings) => {
+          settings.slots = body.slots;
+        });
+        json(response, 200, result);
         return;
       }
       if (url.pathname === '/api/level') {
         assertRole(body.role);
-        if (!LEVELS.includes(body.level)) throw new Error('无效思考档位');
-        await enqueue(() => updateUserConfig({
-          configPath,
-          mutate(config) {
-            config.roles ??= {};
-            config.roles[body.role] ??= { slots: [] };
-            config.roles[body.role].level = body.level;
-          },
-        }));
-        json(response, 200, { ok: true, state: panelState(configPath) });
+        const { slot, level } = body;
+        const inherit = slot !== undefined && level === null;
+        if (!inherit && !isRequestedLevel(level)) throw new Error('无效思考档位');
+        const { state } = await updateRole(body.role, (settings) => {
+          if (slot === undefined) {
+            settings.level = level;
+            return;
+          }
+          if (typeof slot !== 'string' || !settings.slots?.includes(slot)) throw new Error(`岗位 ${body.role} 没有该槽位路由`);
+          if (inherit) {
+            delete settings.slotLevels?.[slot];
+            if (!Object.keys(settings.slotLevels ?? {}).length) delete settings.slotLevels;
+          } else {
+            (settings.slotLevels ??= {})[slot] = level;
+          }
+        });
+        json(response, 200, { ok: true, state });
         return;
       }
       if (url.pathname === '/api/sync') {
         const result = await enqueue(() => {
-          const { config } = loadConfig({ configPath, includeProject: false });
-          return syncAgents({ config, agentsDir });
+          const capabilities = getCapabilities();
+          const { config } = loadConfig({ configPath, includeProject: false, capabilities });
+          return syncAgents({ config, agentsDir, capabilities });
         });
         json(response, 200, { ok: true, result });
         return;
@@ -148,7 +159,7 @@ export function createPanelServer({ configPath, agentsDir = defaultAgentsDir() }
       json(response, 404, { error: '未找到该入口' });
     } catch (error) {
       const localFailure = request.method === 'GET'
-        || ['CONFIG_READ', 'INVALID_JSON', 'CONFIG_SECRET', 'INVALID_AGENT_MANIFEST', 'SYNC_INCOMPLETE'].includes(error.code)
+        || ['CONFIG_READ', 'INVALID_JSON', 'INVALID_MODEL_CATALOG', 'CONFIG_SECRET', 'INVALID_AGENT_MANIFEST', 'SYNC_INCOMPLETE'].includes(error.code)
         || /^E[A-Z0-9]+$/.test(error.code || '');
       json(response, localFailure ? 500 : 400, { error: error.message });
     }
@@ -156,9 +167,9 @@ export function createPanelServer({ configPath, agentsDir = defaultAgentsDir() }
   return server;
 }
 
-export async function startPanel({ port = 8787, configPath, agentsDir } = {}) {
+export async function startPanel({ port = 8787, configPath, agentsDir, capabilities } = {}) {
   if (!Number.isInteger(Number(port)) || Number(port) < 0 || Number(port) > 65535) throw new Error('端口无效');
-  const server = createPanelServer({ configPath, agentsDir });
+  const server = createPanelServer({ configPath, agentsDir, capabilities });
   await new Promise((resolve, reject) => {
     const onStartupError = (error) => reject(error);
     server.once('error', onStartupError);

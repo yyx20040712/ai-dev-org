@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isLevelToken } from './capabilities.mjs';
+import { isModelId } from './config.mjs';
 import { inventory } from './router.mjs';
 import { ROLE_DEFS } from './roles.mjs';
 import { fail } from './errors.mjs';
@@ -9,20 +11,32 @@ import { fail } from './errors.mjs';
 const PLUGIN_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const DEFAULT_TEMPLATES = path.join(PLUGIN_ROOT, 'templates', 'agents');
 const MANIFEST_NAME = '.dev-troupe.json';
+const YAML_TYPED_WORD = /^(?:y|n|yes|no|on|off|true|false|null)$/i;
 const MANAGED_AGENT = /^ops-(research|planner|executor|reviewer|vision)-.+\.md$/;
 
 export function defaultAgentsDir() {
   return process.env.TROUPE_AGENTS_DIR || path.join(os.homedir(), '.zcode', 'agents');
 }
 
+// Validated model IDs contain a slash; concrete levels start with a letter.
+// Preserve plain legacy scalars unless YAML would read syntax or a typed word.
+function modelOrLevelScalar(value) {
+  return /^[A-Za-z0-9_][A-Za-z0-9_.+/:-]*$/.test(value) && !value.endsWith(':') && !YAML_TYPED_WORD.test(value)
+    ? value : JSON.stringify(value);
+}
+
 export function renderAgent(route, roleTemplate, resultTemplate) {
+  if (!isModelId(route.model)) fail('档案 model 必须是有效的 provider/model', 'INVALID_CONFIG');
+  if (route.level != null && !isLevelToken(route.level)) fail('档案 thoughtLevel 无效', 'INVALID_CONFIG');
+  const model = modelOrLevelScalar(route.model);
+  const thoughtLevel = route.level == null ? '' : `thoughtLevel: ${modelOrLevelScalar(route.level)}\n`;
   const definition = ROLE_DEFS[route.role];
   const values = {
     role: route.role,
     title: definition.title,
     agent: route.agent,
     model: route.model,
-    level: route.level,
+    level: route.level ?? 'auto',
     tools: definition.tools.join(', '),
     color: definition.color,
     contract: JSON.stringify(definition.contract, null, 2),
@@ -30,13 +44,13 @@ export function renderAgent(route, roleTemplate, resultTemplate) {
   let body = `${roleTemplate.trim()}\n\n${resultTemplate.trim()}`;
   for (const [key, value] of Object.entries(values)) body = body.replaceAll(`{{${key}}}`, value);
   if (/\{\{[a-z]+\}\}/.test(body)) fail(`角色模板存在未知占位符：${route.role}`, 'INVALID_TEMPLATE');
-  return `---\nname: ${route.agent}\ndescription: ${definition.description}\ntools: ${values.tools}\ncolor: ${definition.color}\nmodel: ${route.model}\nthoughtLevel: ${route.level}\n---\n\n${body}\n`;
+  return `---\nname: ${route.agent}\ndescription: ${definition.description}\ntools: ${values.tools}\ncolor: ${definition.color}\nmodel: ${model}\n${thoughtLevel}---\n\n${body}\n`;
 }
 
-export function expectedAgentDocuments(config, templateDir = DEFAULT_TEMPLATES) {
+export function expectedAgentDocuments(config, templateDir = DEFAULT_TEMPLATES, capabilities) {
   const resultTemplate = fs.readFileSync(path.join(templateDir, 'result.md'), 'utf8');
   const documents = new Map();
-  for (const item of inventory(config)) {
+  for (const item of inventory(config, capabilities)) {
     const template = fs.readFileSync(path.join(templateDir, `${item.role}.md`), 'utf8');
     for (const route of item.routes) documents.set(`${route.agent}.md`, renderAgent(route, template, resultTemplate));
   }
@@ -75,11 +89,12 @@ export function syncAgents({
   agentsDir = defaultAgentsDir(),
   backupDir,
   templateDir = DEFAULT_TEMPLATES,
+  capabilities,
 } = {}) {
   if (!config) fail('sync 需要已加载配置', 'CONFIG_REQUIRED');
   const target = path.resolve(agentsDir);
   fs.mkdirSync(target, { recursive: true });
-  const expected = expectedAgentDocuments(config, templateDir);
+  const expected = expectedAgentDocuments(config, templateDir, capabilities);
   const previousOwned = readOwnedManifest(target);
   const remove = previousOwned.filter((name) => !expected.has(name) && MANAGED_AGENT.test(name) && fs.existsSync(path.join(target, name)));
   const changed = [...expected].filter(([name, content]) => !fs.existsSync(path.join(target, name)) || fs.readFileSync(path.join(target, name), 'utf8') !== content);
@@ -127,9 +142,9 @@ export function syncAgents({
   };
 }
 
-export function doctorAgents(config, agentsDir = defaultAgentsDir()) {
+export function doctorAgents(config, agentsDir = defaultAgentsDir(), capabilities) {
   const target = path.resolve(agentsDir);
-  const expected = expectedAgentDocuments(config);
+  const expected = expectedAgentDocuments(config, DEFAULT_TEMPLATES, capabilities);
   const issues = [];
   const warnings = [];
   for (const [name, content] of expected) {

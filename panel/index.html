@@ -354,8 +354,11 @@ body { margin: 0; }
 .dt-model-ident h2, .dt-slots-view > h2 { margin: 0; font-family: var(--display); font-size: 24px; font-weight: 700; line-height: 1.2; letter-spacing: -.02em; }
 .dt-model-ident code { display: block; margin-top: 3px; color: var(--muted); font-size: 9.5px; }
 .dt-route-total { display: block; margin-top: 3px; color: var(--muted); font: 9.5px/1.4 var(--utility); }
-.dt-level { display: grid; flex: 0 0 91px; gap: 4px; color: var(--muted); font-size: 9.5px; font-weight: 650; }
-.dt-level select { min-height: 34px; font: 10px/1.4 var(--utility); }
+.dt-level { display: grid; flex: 0 1 120px; min-width: 0; gap: 4px; color: var(--muted); font-size: 9.5px; font-weight: 650; }
+.dt-level select { min-height: 34px; font-size: 11px; }
+.dt-route-level { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 7px; margin-top: 5px; }
+.dt-route-level select { width: auto; max-width: 100%; min-height: 30px; padding: 3px 5px; font-size: 10.5px; }
+.dt-route-level span { color: var(--muted); font-size: 10px; overflow-wrap: anywhere; }
 .dt-role-description, .dt-slots-intro { margin: 0 0 12px; color: var(--muted); font-size: 11px; line-height: 1.55; }
 .dt-route-summary { margin-bottom: 9px; }
 .dt-route-summary h3 { margin: 0; font-size: 11px; font-weight: 700; }
@@ -615,6 +618,7 @@ body { margin: 0; }
             <li><strong>浏览岗位工作</strong><p>滚轮控制当前岗位动画正放或倒放，进入交接后会自动完整播放。点击岗位可加速播放沿路过程。</p></li>
             <li><strong>调整模型顺序</strong><p>拖动模型手柄并在列表内松手即可排序。首项是首选模型，其余项依次回退。</p></li>
             <li><strong>移除模型路由</strong><p>拖入底部独立区域才会移除，不会删除全局槽位。手柄聚焦后也可用方向键排序、Delete 移除。</p></li>
+            <li><strong>选择思考档位</strong><p>岗位默认适用于没有单独设置的路由。每条路由可继承岗位、跟随宿主，或选择该模型支持的档位。未核实表示本地没有该模型的档位资料。</p></li>
             <li><strong>同步代理</strong><p>视觉岗只使用多模态槽位。修改后重新生成代理，再新建会话使配置生效。</p></li>
           </ol>
           <div class="dt-config-line"><span>用户配置</span><code data-config-path>读取中</code></div>
@@ -774,18 +778,18 @@ body { margin: 0; }
   function validateState(candidate) {
     const valid = candidate
       && typeof candidate.configPath === 'string'
-      && Array.isArray(candidate.levels)
-      && candidate.levels.length > 0
-      && candidate.levels.every((level) => typeof level === 'string')
       && Array.isArray(candidate.slots)
       && Array.isArray(candidate.roles)
       && roleScenes.every((scene) => candidate.roles.some((role) => role.role === scene.id
         && typeof role.title === 'string'
         && typeof role.description === 'string'
         && typeof role.level === 'string'
-        && candidate.levels.includes(role.level)
+        && role.slotLevels && typeof role.slotLevels === 'object' && !Array.isArray(role.slotLevels)
         && Array.isArray(role.routes)
-        && role.routes.every((route) => typeof route.slot === 'string' && typeof route.agent === 'string' && typeof route.model === 'string')))
+        && role.routes.every((route) => typeof route.slot === 'string' && typeof route.agent === 'string' && typeof route.model === 'string'
+          && typeof route.requestedLevel === 'string' && (route.level === null || typeof route.level === 'string')
+          && (route.levels === null || (Array.isArray(route.levels) && route.levels.every((level) => typeof level === 'string')))
+          && ['auto', 'explicit', 'unverified'].includes(route.levelStatus))))
       && candidate.slots.every((slot) => typeof slot.id === 'string' && typeof slot.model === 'string');
     if (!valid) throw new Error('后端返回了不完整的面板状态');
     return candidate;
@@ -1078,6 +1082,38 @@ body { margin: 0; }
     q('[data-action="help"]').setAttribute('aria-expanded', String(open));
   }
 
+  function levelOptions(levels, current, allowInherit = false) {
+    const choices = new Map(allowInherit ? [['', '继承岗位默认']] : []);
+    choices.set('auto', '跟随宿主');
+    for (const level of [...levels, current]) {
+      if (level && !choices.has(level)) choices.set(level, level);
+    }
+    return [...choices].map(([value, text]) => `<option value="${esc(value)}" ${current === value ? 'selected' : ''}>${esc(text)}</option>`).join('');
+  }
+
+  function roleLevelOptions(role) {
+    // Only inheriting routes constrain a change to the role default.
+    const inheriting = role.routes.filter((route) => !Object.hasOwn(role.slotLevels, route.slot));
+    const known = inheriting.map((route) => route.levels).filter(Array.isArray);
+    if (inheriting.length) {
+      const common = known.length ? known[0].filter((level) => known.every((levels) => levels.includes(level))) : [];
+      return levelOptions(common, role.level);
+    }
+    const candidates = role.routes.length ? role.routes : availableSlots(role);
+    return levelOptions(candidates.flatMap((candidate) => candidate.levels ?? []), role.level);
+  }
+
+  function renderRouteLevel(role, route) {
+    const override = Object.hasOwn(role.slotLevels, route.slot) ? role.slotLevels[route.slot] : '';
+    let status;
+    if (route.levelStatus === 'unverified') status = `能力未知 · ${route.requestedLevel} 未核实`;
+    else if (route.levelStatus === 'explicit') status = `已指定 · ${route.level}`;
+    else if (route.level !== null) status = `宿主默认 · ${route.level}`;
+    else if (route.levels === null) status = '跟随宿主 · 能力未知';
+    else status = route.levels.length ? '跟随宿主 · 无已知默认值' : '跟随宿主 · 无可选档位';
+    return `<div class="dt-route-level"><select data-route-level="${esc(route.slot)}" data-role="${esc(role.role)}" aria-label="${esc(role.title)} ${esc(route.slot)} 路由思考档位">${levelOptions(route.levels ?? [], override, true)}</select><span data-level-status="${esc(route.levelStatus)}">${esc(status)}</span></div>`;
+  }
+
   function renderRoutes(role) {
     if (!role.routes.length) {
       return '<div class="dt-empty"><strong>当前没有模型路由</strong><p>该岗位当前已停用。</p></div>';
@@ -1088,7 +1124,7 @@ body { margin: 0; }
         <li class="dt-route" data-route-slot="${esc(route.slot)}" data-role="${esc(role.role)}">
           <button type="button" class="dt-drag-handle" draggable="true" data-drag-handle data-action="drag" data-role="${esc(role.role)}" data-slot="${esc(route.slot)}" aria-label="拖拽排序 ${esc(route.agent)}" aria-keyshortcuts="ArrowUp ArrowDown Delete"><svg viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M5 4h8M5 9h8M5 14h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
           <span class="dt-route-order">${index === 0 ? '首选' : `回退 ${index}`}<small>${String(index + 1).padStart(2, '0')}</small></span>
-          <div class="dt-route-main"><div class="dt-route-name"><span>${esc(label)}</span><code>${esc(route.slot)}</code></div><code class="dt-route-agent">${esc(route.agent)}</code><code class="dt-route-model">${esc(route.model)}</code></div>
+          <div class="dt-route-main"><div class="dt-route-name"><span>${esc(label)}</span><code>${esc(route.slot)}</code></div><code class="dt-route-agent">${esc(route.agent)}</code><code class="dt-route-model">${esc(route.model)}</code>${renderRouteLevel(role, route)}</div>
         </li>`;
     }).join('')}</ol>`;
   }
@@ -1100,7 +1136,7 @@ body { margin: 0; }
       : '<option value="">没有可添加的槽位</option>';
     panelContent.innerHTML = `
       <section class="dt-role-view" data-role-module="${esc(role.role)}" aria-labelledby="dt-role-heading">
-        <div class="dt-model-head"><div class="dt-model-ident"><p class="dt-section-label">当前岗位</p><h2 id="dt-role-heading">${esc(role.title)}</h2><code>${esc(role.role)}</code><span class="dt-route-total" data-route-total>${role.routes.length} 条路由</span></div><label class="dt-level" for="dt-level-${esc(role.role)}">思考档位<select id="dt-level-${esc(role.role)}" data-level="${esc(role.role)}" aria-label="${esc(role.title)}思考档位">${state.levels.map((level) => `<option value="${esc(level)}" ${level === role.level ? 'selected' : ''}>${esc(level)}</option>`).join('')}</select></label></div>
+        <div class="dt-model-head"><div class="dt-model-ident"><p class="dt-section-label">当前岗位</p><h2 id="dt-role-heading">${esc(role.title)}</h2><code>${esc(role.role)}</code><span class="dt-route-total" data-route-total>${role.routes.length} 条路由</span></div><label class="dt-level" for="dt-level-${esc(role.role)}">岗位默认档位<select id="dt-level-${esc(role.role)}" data-level="${esc(role.role)}" aria-label="${esc(role.title)}岗位默认思考档位">${roleLevelOptions(role)}</select></label></div>
         <p class="dt-role-description">${esc(role.description)}</p>
         <div class="dt-route-summary"><h3>首选与回退顺序</h3></div>
         ${renderRoutes(role)}
@@ -1273,18 +1309,21 @@ body { margin: 0; }
   });
 
   root.addEventListener('change', (event) => {
-    const select = event.target.closest('select[data-level]');
+    const select = event.target.closest('select[data-level], select[data-route-level]');
     if (!select || !root.contains(select) || busy || !state) return;
-    const role = getRole(select.dataset.level);
-    if (!role || !state.levels.includes(select.value)) return;
-    const level = select.value;
+    const role = getRole(select.dataset.level ?? select.dataset.role);
+    if (!role) return;
+    const slot = select.dataset.routeLevel;
+    const level = select.value || null;
+    const setting = slot === undefined ? `${role.title}的岗位默认档位` : `${role.title} ${slot} 的路由档位`;
+    const focus = slot === undefined ? `[data-level="${role.role}"]` : `[data-route-level="${css(slot)}"]`;
     void perform(async () => {
-      announce(`正在保存${role.title}的思考档位…`);
-      const result = await api('/api/level', { role: role.role, level });
+      announce(`正在保存${setting}…`);
+      const result = await api('/api/level', { role: role.role, slot, level });
       state = validateState(result.state);
       render();
-      announce(`${role.title}的思考档位已保存为 ${level}。请重新生成代理。`);
-    }, `[data-level="${role.role}"]`, `[data-stop-select="${role.role}"]`);
+      announce(`${setting}已保存为${level === null ? '继承岗位默认' : level === 'auto' ? '跟随宿主' : ` ${level}`}。请重新生成代理。`);
+    }, focus, `[data-stop-select="${role.role}"]`);
   });
 
   root.addEventListener('dragstart', (event) => {

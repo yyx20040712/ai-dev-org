@@ -13,10 +13,10 @@
     }
   },
   "roles": {
-    "research": { "level": "high", "slots": ["primary", "alternate"] },
-    "planner": { "level": "max", "slots": ["primary", "alternate"] },
-    "executor": { "level": "high", "slots": ["alternate", "primary"] },
-    "reviewer": { "level": "max", "slots": ["primary"] },
-    "vision": { "level": "max", "slots": ["primary"] }
+    "research": { "level": "auto", "slots": ["primary", "alternate"] },
+    "planner": { "level": "auto", "slots": ["primary", "alternate"] },
+    "executor": { "level": "auto", "slots": ["alternate", "primary"] },
+    "reviewer": { "level": "auto", "slots": ["primary"] },
+    "vision": { "level": "auto", "slots": ["primary"] }
   }
 }
