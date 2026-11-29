@@ -5,15 +5,15 @@ import { doctorAgents, defaultAgentsDir, syncAgents } from './agents.mjs';
 import { inventory, pickRole, routeRole } from './router.mjs';
 import { listWorkflows, loadWorkflow, planWorkflow } from './workflow.mjs';
 
-const HELP = `DevTroupe 开发剧团 · 主控做导演，五岗按需上场
+const HELP = `DevTroupe 开发剧团 · 主控做导演，六岗按需上场
 
 用法：troupe <命令> [参数]
 
   init                        创建空用户配置；已有配置不覆盖
   doctor                      检查配置与已生成代理（不调用远程模型）
-  list                        列出五个角色及其模型顺序
+  list                        列出六个角色及其模型顺序
   route <role>                输出一个角色的完整回退顺序
-  pick <role>                 只输出当前首选代理名
+  pick <role>                 只输出当前首选代理名（旧名 reviewer 指实现审核）
   sync                        生成或更新本机子代理档案
   workflow list               列出可选工作流模板
   workflow show <id>          查看一个工作流模板

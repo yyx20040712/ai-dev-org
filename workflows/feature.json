@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "feature",
   "title": "按需特性开发",
-  "description": "根据任务不确定性组合调研、规划、实现和单次评审；可选步骤由主控判断，不形成固定审核链。",
+  "description": "正式按计划派工时先审核计划，取得实施授权后实现；实现后按风险决定是否独立审核。此模板只预览顺序，不执行派工或验收。",
   "steps": [
     {
       "id": "research",
@@ -21,20 +21,28 @@
       "acceptance": "推荐包含实施顺序、影响文件、验证方式和主要风险"
     },
     {
+      "id": "plan-review",
+      "role": "plan_reviewer",
+      "dependsOn": ["plan"],
+      "optional": true,
+      "when": "将依据当前版计划正式派工，或计划有实质修订需要复核",
+      "acceptance": "检查前提、范围、兼容和验收条件；派工前处理阻断发现、补足必要资料并澄清关键问题。审核通过不等于取得实施授权"
+    },
+    {
       "id": "implement",
       "role": "executor",
-      "dependsOn": ["plan"],
+      "dependsOn": ["plan-review"],
       "optional": false,
-      "when": "实现范围已经明确",
+      "when": "范围已明确且已取得实施授权；按计划派工时，当前版计划的阻断项已处理",
       "acceptance": "代码、测试和最终 diff 已检查，受影响的活文档已同步，实际结果和未解决事项已返回"
     },
     {
       "id": "review",
-      "role": "reviewer",
+      "role": "implementation_reviewer",
       "dependsOn": ["implement"],
       "optional": true,
       "when": "高风险逻辑、安全或数据迁移、争议结论，或用户明确要求",
-      "acceptance": "返回具体发现、影响和实际检查，文档与代码、测试和 diff 一致；PASS 或 FAIL 由主控核验后处理"
+      "acceptance": "对照已同意的基线核对实际 diff、测试与产物，区分开放问题、带证据的发现和实际检查；由主控最终验收"
     }
   ]
 }

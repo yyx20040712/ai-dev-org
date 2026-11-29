@@ -4,14 +4,14 @@
     {
       "name": "dev-troupe",
       "source": ".",
-      "version": "7.2.0",
-      "description": "ZCode 开发协作插件：按模型能力配置五类子智能体，支持有序回退、结构化结果和可选工作流。",
+      "version": "7.3.0",
+      "description": "ZCode 开发协作插件：按模型能力配置六类子智能体，分别审核计划和实现，支持开放提问、有序回退和结构化结果。",
       "displayName": "DevTroupe 开发剧团",
       "displayName_i18n": {
         "zh-CN": "DevTroupe 开发剧团"
       },
       "description_i18n": {
-        "zh-CN": "ZCode 开发协作插件：按模型能力配置五类子智能体，支持有序回退、结构化结果和可选工作流。"
+        "zh-CN": "ZCode 开发协作插件：按模型能力配置六类子智能体，分别审核计划和实现，支持开放提问、有序回退和结构化结果。"
       },
       "category": "developer-tools"
     }

@@ -3,14 +3,21 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readJson } from './config.mjs';
 import { TroupeError, fail } from './errors.mjs';
-import { ROLE_NAMES } from './roles.mjs';
+import { assertRole } from './roles.mjs';
 
 export const DEFAULT_WORKFLOW_DIR = fileURLToPath(new URL('../workflows/', import.meta.url));
 
 const WORKFLOW_ID = /^[a-z0-9][a-z0-9-]*$/;
 const TOP_LEVEL_FIELDS = ['schemaVersion', 'id', 'title', 'description', 'steps'];
 const STEP_FIELDS = ['id', 'role', 'dependsOn', 'optional', 'when', 'acceptance'];
-const WORKFLOW_ROLES = ['controller', ...ROLE_NAMES];
+
+function workflowRole(role) {
+  return role === 'controller' ? role : assertRole(role);
+}
+
+function normalizeWorkflow(workflow) {
+  return { ...workflow, steps: workflow.steps.map((step) => ({ ...step, role: workflowRole(step.role) })) };
+}
 
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -61,7 +68,12 @@ export function validateWorkflow(workflow) {
     if (typeof step.id !== 'string' || !WORKFLOW_ID.test(step.id)) issues.push(`步骤 ${label} 的 id 无效`);
     if (ids.has(step.id)) issues.push(`重复步骤：${step.id}`);
     ids.add(step.id);
-    if (!WORKFLOW_ROLES.includes(step.role)) issues.push(`步骤 ${label} 含未知角色：${step.role}`);
+    try {
+      workflowRole(step.role);
+    } catch (error) {
+      if (error.code !== 'UNKNOWN_ROLE') throw error;
+      issues.push(`步骤 ${label} 含未知角色：${step.role}`);
+    }
     if (!Array.isArray(step.dependsOn)) issues.push(`步骤 ${label}.dependsOn 必须是数组`);
     else {
       const dependencies = new Set();
@@ -106,7 +118,7 @@ export function validateWorkflow(workflow) {
 export function assertValidWorkflow(workflow) {
   const issues = validateWorkflow(workflow);
   if (issues.length) throw new TroupeError(`工作流无效：\n- ${issues.join('\n- ')}`, 'INVALID_WORKFLOW');
-  return workflow;
+  return normalizeWorkflow(workflow);
 }
 
 export function listWorkflows(workflowDir = DEFAULT_WORKFLOW_DIR) {
@@ -124,7 +136,7 @@ export function listWorkflows(workflowDir = DEFAULT_WORKFLOW_DIR) {
     if (ids.has(workflow?.id)) issues.push(`重复工作流 id：${workflow.id}`);
     if (issues.length) throw new TroupeError(`工作流无效 ${file}：\n- ${issues.join('\n- ')}`, 'INVALID_WORKFLOW');
     ids.add(workflow.id);
-    workflows.push(workflow);
+    workflows.push(normalizeWorkflow(workflow));
   }
   return workflows.sort((left, right) => left.id.localeCompare(right.id));
 }
@@ -137,8 +149,7 @@ export function loadWorkflow(id, workflowDir = DEFAULT_WORKFLOW_DIR) {
 }
 
 export function planWorkflow(workflow) {
-  assertValidWorkflow(workflow);
-  const steps = topologicalSteps(workflow);
+  const steps = topologicalSteps(assertValidWorkflow(workflow));
   return {
     schemaVersion: 1,
     workflow: workflow.id,

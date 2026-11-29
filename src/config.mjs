@@ -4,8 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TroupeError, fail } from './errors.mjs';
 import { loadCapabilities } from './capabilities.mjs';
-import { isRequestedLevel, ROLE_NAMES } from './roles.mjs';
-import { resolveRouteLevel } from './router.mjs';
+import { isRequestedLevel, resolveRouteLevel, ROLE_NAMES } from './roles.mjs';
 
 export const PLUGIN_ROOT = fileURLToPath(new URL('../', import.meta.url));
 export const DEFAULT_CONFIG_PATH = path.join(PLUGIN_ROOT, 'config', 'default.json');
@@ -27,17 +26,46 @@ function secretIssues(value, at = '$') {
   return issues;
 }
 
-export function deepMerge(base, override) {
+export function deepMerge(base, override, keepNull = false) {
   if (!isObject(base) || !isObject(override)) return override === undefined ? base : override;
   const result = new Map(Object.entries(base));
   for (const [key, value] of Object.entries(override)) {
-    if (value === null) result.delete(key);
+    if (value === null && !keepNull) result.delete(key);
     else if (isObject(value)) {
       const previous = result.get(key);
-      result.set(key, deepMerge(isObject(previous) ? previous : {}, value));
+      result.set(key, deepMerge(isObject(previous) ? previous : {}, value, keepNull));
     } else result.set(key, value);
   }
   return Object.fromEntries(result);
+}
+
+// A layer is a patch: null must survive same-layer expansion to delete lower values.
+export function expandReviewerRoles(roles, keepNull = false) {
+  if (!isObject(roles) || !Object.hasOwn(roles, 'reviewer')) return roles;
+  const { reviewer, ...expanded } = roles;
+  for (const name of ['plan_reviewer', 'implementation_reviewer']) {
+    const patch = structuredClone(deepMerge(reviewer, roles[name], true));
+    if (keepNull) expanded[name] = patch;
+    else if (patch === null) delete expanded[name];
+    else expanded[name] = deepMerge({}, patch);
+  }
+  return expanded;
+}
+
+export function normalizeConfigLayer(raw) {
+  const layer = structuredClone(raw);
+  if (isObject(layer?.roles)) layer.roles = expandReviewerRoles(layer.roles, true);
+  return layer;
+}
+
+function mergeConfigLayers(...layers) {
+  return layers.reduce((base, layer) => {
+    if (!isObject(layer?.roles) || !Object.hasOwn(layer.roles, 'reviewer')) return deepMerge(base, layer ?? {});
+    const { reviewer, ...explicit } = layer.roles;
+    // Apply a legacy deletion before rebuilding the same role or slotLevels with explicit fields.
+    const inherited = deepMerge(base, { roles: expandReviewerRoles({ reviewer }, true) });
+    return deepMerge(inherited, { ...layer, roles: explicit });
+  }, {});
 }
 
 export function readJson(file, { optional = false } = {}) {
@@ -97,7 +125,7 @@ export function validateConfig(config, capabilities = loadCapabilities()) {
     if (slot.label !== undefined && typeof slot.label !== 'string') issues.push(`槽位 ${id}.label 必须是字符串`);
   }
 
-  for (const [role, roleConfig] of Object.entries(config.roles ?? {})) {
+  for (const [role, roleConfig] of Object.entries(expandReviewerRoles(config.roles) ?? {})) {
     if (!ROLE_NAMES.includes(role)) {
       issues.push(`未知角色：${role}`);
       continue;
@@ -157,7 +185,7 @@ export function loadConfig({ configPath, projectDir = process.cwd(), includeProj
     const secrets = secretIssues(layer);
     if (secrets.length) throw new TroupeError(`${file}：${secrets.join('；')}`, 'CONFIG_SECRET');
   }
-  const config = deepMerge(deepMerge(defaults, user ?? {}), project ?? {});
+  const config = mergeConfigLayers(defaults, user, project);
   assertValidConfig(config, capabilities);
   return {
     config,
@@ -172,7 +200,7 @@ function emptyConfig() {
 }
 
 export function writeUserConfig(config, configPath, { createOnly = false, capabilities } = {}) {
-  assertValidConfig(deepMerge(readJson(DEFAULT_CONFIG_PATH), config), capabilities);
+  assertValidConfig(mergeConfigLayers(readJson(DEFAULT_CONFIG_PATH), config), capabilities);
   const target = userConfigPath(configPath);
   const directory = path.dirname(target);
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -212,7 +240,7 @@ export function writeUserConfig(config, configPath, { createOnly = false, capabi
 export function updateUserConfig({ configPath, mutate, capabilities }) {
   const target = userConfigPath(configPath);
   const current = readJson(target, { optional: true }) ?? emptyConfig();
-  const next = structuredClone(current);
+  const next = normalizeConfigLayer(current);
   mutate(next);
   writeUserConfig(next, target, { capabilities });
   return next;

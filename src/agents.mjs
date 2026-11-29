@@ -12,7 +12,7 @@ const PLUGIN_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const DEFAULT_TEMPLATES = path.join(PLUGIN_ROOT, 'templates', 'agents');
 const MANIFEST_NAME = '.dev-troupe.json';
 const YAML_TYPED_WORD = /^(?:y|n|yes|no|on|off|true|false|null)$/i;
-const MANAGED_AGENT = /^ops-(research|planner|executor|reviewer|vision)-.+\.md$/;
+const MANAGED_AGENT = /^ops-(research|planner|plan-reviewer|executor|implementation-reviewer|reviewer|vision)-.+\.md$/;
 
 export function defaultAgentsDir() {
   return process.env.TROUPE_AGENTS_DIR || path.join(os.homedir(), '.zcode', 'agents');
@@ -74,11 +74,12 @@ function readOwnedManifest(agentsDir) {
   return data.owned;
 }
 
-function atomicWrite(file, content) {
+function atomicWrite(file, content, createOnly = false) {
   const temporary = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.tmp`);
   try {
     fs.writeFileSync(temporary, content, { flag: 'wx' });
-    fs.renameSync(temporary, file);
+    if (createOnly) fs.linkSync(temporary, file);
+    else fs.renameSync(temporary, file);
   } finally {
     fs.rmSync(temporary, { force: true });
   }
@@ -95,9 +96,14 @@ export function syncAgents({
   const target = path.resolve(agentsDir);
   fs.mkdirSync(target, { recursive: true });
   const expected = expectedAgentDocuments(config, templateDir, capabilities);
-  const previousOwned = readOwnedManifest(target);
-  const remove = previousOwned.filter((name) => !expected.has(name) && MANAGED_AGENT.test(name) && fs.existsSync(path.join(target, name)));
-  const changed = [...expected].filter(([name, content]) => !fs.existsSync(path.join(target, name)) || fs.readFileSync(path.join(target, name), 'utf8') !== content);
+  const owned = new Set(readOwnedManifest(target));
+  for (const name of expected.keys()) {
+    if (!owned.has(name) && fs.lstatSync(path.join(target, name), { throwIfNoEntry: false })) {
+      fail(`未登记的同名代理已存在：${name}；请先移走或重命名该档案`, 'AGENT_NAME_CONFLICT');
+    }
+  }
+  const remove = [...owned].filter((name) => !expected.has(name) && MANAGED_AGENT.test(name) && fs.existsSync(path.join(target, name)));
+  const changed = [...expected].filter(([name, content]) => !owned.has(name) || !fs.existsSync(path.join(target, name)) || fs.readFileSync(path.join(target, name), 'utf8') !== content);
   const needBackup = changed.some(([name]) => fs.existsSync(path.join(target, name))) || remove.length > 0;
   const actualBackup = needBackup
     ? (backupDir ? path.resolve(backupDir) : path.join(os.homedir(), '.zcode', 'archive', `troupe-agents-${new Date().toISOString().replaceAll(':', '-')}-${process.pid}`))
@@ -117,7 +123,7 @@ export function syncAgents({
     for (const [name] of changed) backup(name);
     for (const name of remove) backup(name);
     for (const [name, content] of changed) {
-      atomicWrite(path.join(target, name), content);
+      atomicWrite(path.join(target, name), content, !owned.has(name));
       progress.written.push(name);
     }
     for (const name of remove) {

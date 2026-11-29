@@ -1,9 +1,41 @@
-import { isLevelToken } from './capabilities.mjs';
+import { isLevelToken, loadCapabilities } from './capabilities.mjs';
+import { fail } from './errors.mjs';
 
 export const AUTO_LEVEL = 'auto';
 
 export function isRequestedLevel(value) {
   return value === AUTO_LEVEL || isLevelToken(value);
+}
+
+export function resolveRouteLevel(role, roleConfig, slotId, model, capabilities = loadCapabilities()) {
+  const requestedLevel = Object.hasOwn(roleConfig.slotLevels ?? {}, slotId)
+    ? roleConfig.slotLevels[slotId] : (roleConfig.level === undefined ? AUTO_LEVEL : roleConfig.level);
+  const capability = typeof model === 'string' && Object.hasOwn(capabilities, model) ? capabilities[model] : undefined;
+  const levels = capability ? [...capability.levels] : null;
+  if (!isRequestedLevel(requestedLevel)) fail(`角色 ${role} 槽位 ${slotId} 的 level 无效`, 'INVALID_CONFIG');
+  if (requestedLevel === AUTO_LEVEL) {
+    const candidate = capability?.defaultLevel;
+    const level = isLevelToken(candidate) && levels.includes(candidate) ? candidate : null;
+    return { requestedLevel, level, levels, levelStatus: 'auto' };
+  }
+  if (levels && !levels.includes(requestedLevel)) {
+    fail(`角色 ${role} 槽位 ${slotId}（${model}）不支持档位 ${requestedLevel}；可选：${[AUTO_LEVEL, ...levels].join(', ')}`, 'INVALID_CONFIG');
+  }
+  return { requestedLevel, level: requestedLevel, levels, levelStatus: levels === null ? 'unverified' : 'explicit' };
+}
+
+function reviewRole(title, description, location) {
+  return {
+    title, description,
+    tools: ['Read', 'Glob', 'Grep', 'Bash', 'Write', 'Edit'],
+    color: 'yellow',
+    contract: {
+      status: 'PASS | FAIL | BLOCKED',
+      questions: [{ question: '仍需澄清的问题', blocking: true }],
+      findings: [{ ...location, kind: 'defect | suggestion', impact: '实际影响', recommendation: '最小修复建议' }],
+      checks: [{ command: '实际命令或检查', status: 'passed | failed | not_run', result: '真实结果摘要' }],
+    },
+  };
 }
 
 export const ROLE_DEFS = Object.freeze({
@@ -32,6 +64,7 @@ export const ROLE_DEFS = Object.freeze({
       risks: ['主要风险、需求冲突或待用户决定事项'],
     },
   },
+  plan_reviewer: reviewRole('规划审核', '实现前独立检查计划假设、范围和验收条件，提出开放问题并标明是否阻断。', { reference: '计划假设、章节或步骤' }),
   executor: {
     title: '实现',
     description: '在明确范围内实现、测试并如实报告偏差。',
@@ -45,17 +78,7 @@ export const ROLE_DEFS = Object.freeze({
       unresolved: ['未解决事项；没有则为空数组'],
     },
   },
-  reviewer: {
-    title: '评审',
-    description: '按需独立检查正确性、回归风险和验证缺口，可运行最小复现，不修改实现。',
-    tools: ['Read', 'Glob', 'Grep', 'Bash', 'Write', 'Edit'],
-    color: 'yellow',
-    contract: {
-      status: 'PASS | FAIL | BLOCKED',
-      findings: [{ path: '相关路径', line: 1, kind: 'defect | suggestion', impact: '实际影响', recommendation: '最小修复建议' }],
-      checks: [{ command: '实际命令或检查', status: 'passed | failed | not_run', result: '真实结果摘要' }],
-    },
-  },
+  implementation_reviewer: reviewRole('实现审核', '对照计划和实际改动独立检查正确性、回归风险和验证缺口，不修改实现。', { path: '相关路径', line: 1 }),
   vision: {
     title: '视觉',
     description: '根据实际渲染图像检查视觉结果，可调用既有渲染入口，不猜测未提供的画面。',
@@ -72,6 +95,7 @@ export const ROLE_DEFS = Object.freeze({
 export const ROLE_NAMES = Object.freeze(Object.keys(ROLE_DEFS));
 
 export function assertRole(role) {
+  if (role === 'reviewer') return 'implementation_reviewer';
   if (!ROLE_NAMES.includes(role)) {
     const error = new Error(`未知角色：${role || '(未提供)'}；可选：${ROLE_NAMES.join(', ')}`);
     error.code = 'UNKNOWN_ROLE';

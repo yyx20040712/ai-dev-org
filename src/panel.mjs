@@ -75,7 +75,8 @@ export function createPanelServer({ configPath, agentsDir = defaultAgentsDir(), 
       configPath, capabilities,
       mutate(config) {
         config.roles ??= {};
-        edit(config.roles[role] ??= { slots: [] });
+        // updateUserConfig supplies the normalized user layer, never the project layer.
+        edit(config.roles[role] ??= {}, capabilities);
       },
     });
     return { ok: true, roles: result.roles[role], state: panelState(configPath, capabilities) };
@@ -118,25 +119,27 @@ export function createPanelServer({ configPath, agentsDir = defaultAgentsDir(), 
       const body = await readBody(request);
 
       if (url.pathname === '/api/order') {
-        assertRole(body.role);
+        const role = assertRole(body.role);
         if (!Array.isArray(body.slots)) throw new Error('slots 必须是数组');
-        const result = await updateRole(body.role, (settings) => {
+        const result = await updateRole(role, (settings) => {
           settings.slots = body.slots;
         });
         json(response, 200, result);
         return;
       }
       if (url.pathname === '/api/level') {
-        assertRole(body.role);
+        const role = assertRole(body.role);
         const { slot, level } = body;
         const inherit = slot !== undefined && level === null;
         if (!inherit && !isRequestedLevel(level)) throw new Error('无效思考档位');
-        const { state } = await updateRole(body.role, (settings) => {
+        const { state } = await updateRole(role, (settings, capabilities) => {
           if (slot === undefined) {
             settings.level = level;
             return;
           }
-          if (typeof slot !== 'string' || !settings.slots?.includes(slot)) throw new Error(`岗位 ${body.role} 没有该槽位路由`);
+          // Sparse settings can inherit their route order. Validate it without persisting it.
+          const slots = settings.slots ?? loadConfig({ configPath, includeProject: false, capabilities }).config.roles[role]?.slots;
+          if (typeof slot !== 'string' || !slots?.includes(slot)) throw new Error(`岗位 ${role} 没有该槽位路由`);
           if (inherit) {
             delete settings.slotLevels?.[slot];
             if (!Object.keys(settings.slotLevels ?? {}).length) delete settings.slotLevels;

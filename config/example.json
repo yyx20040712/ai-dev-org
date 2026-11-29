@@ -15,8 +15,9 @@
   "roles": {
     "research": { "level": "auto", "slots": ["primary", "alternate"] },
     "planner": { "level": "auto", "slots": ["primary", "alternate"] },
+    "plan_reviewer": { "level": "auto", "slots": ["primary"] },
     "executor": { "level": "auto", "slots": ["alternate", "primary"] },
-    "reviewer": { "level": "auto", "slots": ["primary"] },
+    "implementation_reviewer": { "level": "auto", "slots": ["primary"] },
     "vision": { "level": "auto", "slots": ["primary"] }
   }
 }
