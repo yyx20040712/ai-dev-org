@@ -1,12 +1,17 @@
 import { loadCapabilities } from './capabilities.mjs';
 import { expandReviewerRoles } from './config.mjs';
-import { assertRole, resolveRouteLevel, ROLE_DEFS, ROLE_NAMES } from './roles.mjs';
+import { assertRole, migrateRouteLevels, resolveRouteLevel, ROLE_DEFS, ROLE_NAMES } from './roles.mjs';
 
 export { resolveRouteLevel };
 
-export function routeRole(config, role, capabilities = loadCapabilities()) {
-  role = assertRole(role);
-  const roleConfig = expandReviewerRoles(config.roles)?.[role] ?? { slots: [] };
+// One resolution path for routing and display: expand the legacy reviewer alias
+// and fold any legacy role level or `auto` slot into route-only slotLevels.
+// loadConfig already returns this form, so this is then a plain copy.
+function routeRoles(config) {
+  return migrateRouteLevels(expandReviewerRoles(config.roles));
+}
+
+function routesFor(config, role, roleConfig, capabilities) {
   return (roleConfig.slots ?? []).map((slotId) => {
     const slot = config.slots[slotId];
     if (!slot) throw new Error(`角色 ${role} 引用了不存在的槽位 ${slotId}`);
@@ -23,6 +28,12 @@ export function routeRole(config, role, capabilities = loadCapabilities()) {
   });
 }
 
+export function routeRole(config, role, capabilities = loadCapabilities()) {
+  role = assertRole(role);
+  const roleConfig = routeRoles(config)?.[role] ?? { slots: [] };
+  return routesFor(config, role, roleConfig, capabilities);
+}
+
 export function pickRole(config, role, capabilities) {
   const [first] = routeRole(config, role, capabilities);
   if (!first) {
@@ -34,11 +45,11 @@ export function pickRole(config, role, capabilities) {
 }
 
 export function inventory(config, capabilities = loadCapabilities()) {
-  config = { ...config, roles: expandReviewerRoles(config.roles) };
+  const roles = routeRoles(config);
   return ROLE_NAMES.map((role) => ({
     role,
     title: ROLE_DEFS[role].title,
     description: ROLE_DEFS[role].description,
-    routes: routeRole(config, role, capabilities),
+    routes: routesFor(config, role, roles?.[role] ?? { slots: [] }, capabilities),
   }));
 }

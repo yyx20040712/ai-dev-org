@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TroupeError, fail } from './errors.mjs';
 import { loadCapabilities } from './capabilities.mjs';
-import { isRequestedLevel, resolveRouteLevel, ROLE_NAMES } from './roles.mjs';
+import { isRequestedLevel, migrateRouteLevels, resolveRouteLevel, ROLE_NAMES } from './roles.mjs';
 
 export const PLUGIN_ROOT = fileURLToPath(new URL('../', import.meta.url));
 export const DEFAULT_CONFIG_PATH = path.join(PLUGIN_ROOT, 'config', 'default.json');
@@ -52,6 +52,9 @@ export function expandReviewerRoles(roles, keepNull = false) {
   return expanded;
 }
 
+// The user layer as edited and written. Only the reviewer alias is expanded;
+// legacy level fields already in the file stay as they are (read-compatible),
+// because other layers may still depend on them.
 export function normalizeConfigLayer(raw) {
   const layer = structuredClone(raw);
   if (isObject(layer?.roles)) layer.roles = expandReviewerRoles(layer.roles, true);
@@ -125,20 +128,22 @@ export function validateConfig(config, capabilities = loadCapabilities()) {
     if (slot.label !== undefined && typeof slot.label !== 'string') issues.push(`槽位 ${id}.label 必须是字符串`);
   }
 
-  for (const [role, roleConfig] of Object.entries(expandReviewerRoles(config.roles) ?? {})) {
+  for (const [role, stored] of Object.entries(expandReviewerRoles(config.roles) ?? {})) {
     if (!ROLE_NAMES.includes(role)) {
       issues.push(`未知角色：${role}`);
       continue;
     }
-    if (!isObject(roleConfig)) {
+    if (!isObject(stored)) {
       issues.push(`角色 ${role} 必须是对象`);
       continue;
     }
-    for (const key of Object.keys(roleConfig)) {
+    for (const key of Object.keys(stored)) {
       if (!['slots', 'level', 'slotLevels'].includes(key)) issues.push(`角色 ${role} 含未知字段 ${key}`);
     }
-    if (roleConfig.level !== undefined && !isRequestedLevel(roleConfig.level)) issues.push(`角色 ${role} 的 level 无效`);
-    if (roleConfig.slotLevels !== undefined && !isObject(roleConfig.slotLevels)) issues.push(`角色 ${role}.slotLevels 必须是对象`);
+    // A legacy role level only has to be a level; which routes it applies to is migration's job.
+    if (stored.level !== undefined && !isRequestedLevel(stored.level)) issues.push(`角色 ${role} 的 level 无效`);
+    if (stored.slotLevels !== undefined && !isObject(stored.slotLevels)) issues.push(`角色 ${role}.slotLevels 必须是对象`);
+    const roleConfig = migrateRouteLevels(Object.fromEntries([[role, stored]]))[role];
     if (!Array.isArray(roleConfig.slots)) {
       issues.push(`角色 ${role}.slots 必须是数组`);
       continue;
@@ -149,8 +154,9 @@ export function validateConfig(config, capabilities = loadCapabilities()) {
       seen.add(id);
       if (role === 'vision' && config.slots?.[id]?.multimodal !== true) issues.push(`视觉角色只能使用 multimodal=true 的槽位：${id}`);
     }
-    // Stored overrides remain meaningful even while their slots are not routed.
-    for (const id of Object.keys(roleConfig.slotLevels ?? {})) seen.add(id);
+    // Stored overrides remain meaningful even while their slots are not routed
+    // (checked before migration drops a legacy `auto` entry).
+    for (const id of Object.keys(stored.slotLevels ?? {})) seen.add(id);
     for (const id of seen) {
       if (typeof id !== 'string' || !Object.hasOwn(config.slots ?? {}, id) || !isObject(config.slots[id])) {
         issues.push(`角色 ${role} 引用了不存在的槽位 ${id}`);
@@ -173,20 +179,35 @@ export function assertValidConfig(config, capabilities) {
   return config;
 }
 
-export function loadConfig({ configPath, projectDir = process.cwd(), includeProject = true, capabilities } = {}) {
+export function readDefaultConfig() {
+  return readJson(DEFAULT_CONFIG_PATH);
+}
+
+// `undefined` reads the packaged file; `null` means no default layer. A caller
+// holding a snapshot (the panel pins the packaged defaults it started with)
+// passes the raw parsed object and it is never mutated.
+function defaultLayer(defaults) {
+  if (defaults === undefined) return readDefaultConfig();
+  if (defaults !== null && !isObject(defaults)) fail('defaults 必须是随包默认配置的对象', 'INVALID_CONFIG');
+  return defaults;
+}
+
+export function loadConfig({ configPath, projectDir = process.cwd(), includeProject = true, capabilities, defaults } = {}) {
   const defaultPath = DEFAULT_CONFIG_PATH;
   const userPath = userConfigPath(configPath);
   const projectPath = includeProject && projectDir ? path.join(path.resolve(projectDir), '.zcode', 'dev-troupe.json') : null;
-  const defaults = readJson(defaultPath);
+  const base = defaultLayer(defaults);
   const user = readJson(userPath, { optional: true });
   const project = projectPath ? readJson(projectPath, { optional: true }) : null;
-  for (const [layer, file] of [[defaults, defaultPath], [user, userPath], [project, projectPath]]) {
+  for (const [layer, file] of [[base, defaultPath], [user, userPath], [project, projectPath]]) {
     if (!layer) continue;
     const secrets = secretIssues(layer);
     if (secrets.length) throw new TroupeError(`${file}：${secrets.join('；')}`, 'CONFIG_SECRET');
   }
-  const config = mergeConfigLayers(defaults, user, project);
-  assertValidConfig(config, capabilities);
+  const merged = mergeConfigLayers(base, user, project);
+  // Validate what the files say, then hand out route-only levels. Reading never rewrites a file.
+  assertValidConfig(merged, capabilities);
+  const config = { ...merged, roles: migrateRouteLevels(merged.roles) };
   return {
     config,
     sources: { defaultPath, userPath, projectPath },
@@ -195,12 +216,12 @@ export function loadConfig({ configPath, projectDir = process.cwd(), includeProj
   };
 }
 
-function emptyConfig() {
-  return readJson(DEFAULT_CONFIG_PATH);
+function emptyConfig(defaults) {
+  return defaultLayer(defaults);
 }
 
-export function writeUserConfig(config, configPath, { createOnly = false, capabilities } = {}) {
-  assertValidConfig(mergeConfigLayers(readJson(DEFAULT_CONFIG_PATH), config), capabilities);
+export function writeUserConfig(config, configPath, { createOnly = false, capabilities, defaults } = {}) {
+  assertValidConfig(mergeConfigLayers(defaultLayer(defaults), config), capabilities);
   const target = userConfigPath(configPath);
   const directory = path.dirname(target);
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -237,20 +258,23 @@ export function writeUserConfig(config, configPath, { createOnly = false, capabi
   return target;
 }
 
-export function updateUserConfig({ configPath, mutate, capabilities }) {
+// Saves the user layer alone through the usual validation, backup and atomic write.
+// Only what the editor changed is written: a legacy role level or `auto` slot that
+// is already in the file stays there, so no other layer's effective level moves.
+export function updateUserConfig({ configPath, mutate, capabilities, defaults } = {}) {
   const target = userConfigPath(configPath);
-  const current = readJson(target, { optional: true }) ?? emptyConfig();
+  const current = readJson(target, { optional: true }) ?? emptyConfig(defaults);
   const next = normalizeConfigLayer(current);
   mutate(next);
-  writeUserConfig(next, target, { capabilities });
+  writeUserConfig(next, target, { capabilities, defaults });
   return next;
 }
 
-export function initConfig({ configPath, capabilities } = {}) {
+export function initConfig({ configPath, capabilities, defaults } = {}) {
   const target = userConfigPath(configPath);
   if (fs.existsSync(target)) return { configPath: target, existing: true };
   try {
-    writeUserConfig(emptyConfig(), target, { createOnly: true, capabilities });
+    writeUserConfig(emptyConfig(defaults), target, { createOnly: true, capabilities, defaults });
   } catch (error) {
     if (error.code === 'CONFIG_EXISTS') return { configPath: target, existing: true };
     throw error;

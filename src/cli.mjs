@@ -59,14 +59,11 @@ function loadFor(options, capabilities = loadCapabilities()) {
   return { ...loaded, capabilities };
 }
 
-function formatLevel(config, route) {
-  const source = Object.hasOwn(config.roles[route.role].slotLevels ?? {}, route.slot) ? '槽位' : '岗位';
-  if (route.levelStatus === 'explicit') return `${source}已指定 ${route.level}`;
-  if (route.levelStatus === 'unverified') return `${source}已指定 ${route.level}（能力未知，未核实）`;
-  const setting = `${source} auto · 跟随宿主`;
-  if (route.level !== null) return `${setting}默认值 ${route.level}`;
-  if (route.levels === null) return `${setting}（能力未知）`;
-  return `${setting}（${route.levels.length ? '无已知默认值' : '模型无档位'}）`;
+function formatLevel(route) {
+  if (route.levelStatus === 'explicit') return `已指定 ${route.level}`;
+  if (route.levelStatus === 'unverified') return `已指定 ${route.level}（能力未知，未核实）`;
+  if (route.levelStatus === 'default') return `默认 ${route.level}${route.levels === null ? '（能力未知，未核实）' : ''}`;
+  return route.levels.length ? `未设置：模型不支持 ${route.requestedLevel}` : '模型无档位';
 }
 
 function doctorReport(options, capabilities) {
@@ -179,7 +176,7 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
       else for (const item of items) {
         write(`${item.role} · ${item.title}`);
         if (!item.routes.length) write('  (未配置)');
-        for (const route of item.routes) write(`  ${route.agent}  ${route.model}  ${formatLevel(config, route)}`);
+        for (const route of item.routes) write(`  ${route.agent}  ${route.model}  ${formatLevel(route)}`);
       }
       return 0;
     }
@@ -190,7 +187,7 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
       if (command === 'route') {
         const routes = routeRole(config, role, capabilities);
         if (options.json) write(JSON.stringify(routes, null, 2));
-        else for (const route of routes) write(`${route.agent}\t${route.model}\t${formatLevel(config, route)}`);
+        else for (const route of routes) write(`${route.agent}\t${route.model}\t${formatLevel(route)}`);
       } else {
         const picked = pickRole(config, role, capabilities);
         write(options.json ? JSON.stringify(picked, null, 2) : picked.agent);
@@ -235,7 +232,7 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
       if (role) throw new Error('panel 不接受位置参数');
       const { startPanel } = await import('./panel.mjs');
       const server = await startPanel({
-        port: options.port === undefined ? 8787 : Number(options.port),
+        port: options.port,
         configPath: options.config,
         capabilities: injected,
         agentsDir: options['agents-dir'] || defaultAgentsDir(),

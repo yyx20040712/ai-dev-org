@@ -2,11 +2,11 @@
   "schemaVersion": 1,
   "slots": {},
   "roles": {
-    "research": { "level": "auto", "slots": [] },
-    "planner": { "level": "auto", "slots": [] },
-    "plan_reviewer": { "level": "auto", "slots": [] },
-    "executor": { "level": "auto", "slots": [] },
-    "implementation_reviewer": { "level": "auto", "slots": [] },
-    "vision": { "level": "auto", "slots": [] }
+    "research": { "slots": [] },
+    "planner": { "slots": [] },
+    "plan_reviewer": { "slots": [] },
+    "executor": { "slots": [] },
+    "implementation_reviewer": { "slots": [] },
+    "vision": { "slots": [] }
   }
 }

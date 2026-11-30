@@ -36,7 +36,7 @@ export function renderAgent(route, roleTemplate, resultTemplate) {
     title: definition.title,
     agent: route.agent,
     model: route.model,
-    level: route.level ?? 'auto',
+    level: route.level ?? '',
     tools: definition.tools.join(', '),
     color: definition.color,
     contract: JSON.stringify(definition.contract, null, 2),

@@ -31,7 +31,7 @@ node bin/troupe.mjs doctor
 
 例如，计划只写“清理空值”时，规划审核可以问“现有使用者依赖哪些空值语义，怎样验证兼容？”；如果已明确必须保留 `null`，实现却过滤掉它，实现审核应指出相应代码和失败用例，而不是再问产品是否该保留。两岗都可以自由提问；开放问题与已证实的缺陷分开记录。可以只请求其中一项，小修改无需固定双审。
 
-**从 7.2 及更早版本升级：** 原 `roles.reviewer` 为两岗提供初始槽位顺序和档位。以后可在面板分别配置；原本为空的不会自动启用。旧 `pick reviewer`、`route reviewer` 和旧工作流里的 `reviewer` 指向实现审核。用新版 `sync` 后，清单中的 `ops-reviewer-*` 将备份并替换为 `ops-plan-reviewer-*` 和 `ops-implementation-reviewer-*`；外部脚本应调用 `pick`，不要硬编码旧档名。遇到未登记的同名文件，`sync` 会报冲突而不接管；若上次同步中断，先核对生成清单、备份和冲突文件，保留副本后只移开确认冲突的文件再同步，不要批量删除 `ops-*`。更新市场插件、同步并新建会话；如面板还在运行旧版，关闭旧服务后重开。
+**从 7.2 及更早版本升级：** 原 `roles.reviewer` 为两岗提供初始槽位顺序和档位。以后可在面板分别配置；原本为空的不会自动启用。旧 `pick reviewer`、`route reviewer` 和旧工作流里的 `reviewer` 指向实现审核。用新版 `sync` 后，清单中的 `ops-reviewer-*` 将备份并替换为 `ops-plan-reviewer-*` 和 `ops-implementation-reviewer-*`；外部脚本应调用 `pick`，不要硬编码旧档名。遇到未登记的同名文件，`sync` 会报冲突而不接管；若上次同步中断，先核对生成清单、备份和冲突文件，保留副本后只移开确认冲突的文件再同步，不要批量删除 `ops-*`。更新市场插件、同步并新建会话。
 
 ## 配置模型和思考档位
 
@@ -39,22 +39,18 @@ node bin/troupe.mjs doctor
 
 [完整配置示例](config/example.json)只用占位模型。以 ZCode 实际列出的完整 `provider/model` 填入 `slots.<id>.model`；`label` 供显示。角色 `slots` 数组按首选、备选排列；空数组停用该岗。`vision` 只接受已确认能收图并标为 `multimodal: true` 的槽位。配置不放 API key、token、代理地址或账号凭据。
 
-同岗可以给不同模型使用不同档位。例如，以下是一个**岗位片段**，仅当 `alternate` 模型确实支持 `xhigh` 时使用这个覆盖：
+每条路由单独设档位。`slotLevels` 按槽位记录用户选过的档位，例如：
 
 ```json
 "planner": {
   "slots": ["primary", "alternate"],
-  "level": "auto",
   "slotLevels": { "alternate": "xhigh" }
 }
 ```
 
-| 配置 | 写入代理档案的结果 |
-| --- | --- |
-| 未指定档位或 `auto` | 跟随该模型：有可靠默认值时写入它，否则省略 `thoughtLevel`，由宿主决定。`auto` 本身不是发给模型的档位。 |
-| 岗位 `level` | 作为该岗的显式偏好，保留旧配置；不把它当成所有模型的能力清单。 |
-| 岗位 `slotLevels.<槽位>` | 优先于岗位值；可单独设 `auto`，删除此项则恢复继承岗位偏好。 |
-| 能力未知 | 不猜档，也不偷偷降档。离线保留已有合法显式值，并标注未核实；已知模型不支持的显式值会报错。 |
+没有设置时使用 `high`。如果模型明确不支持 `high`，需要在面板选一个支持的档位；没选时代理档案不写 `thoughtLevel`。模型能力未知时保留具体值并标为未核实，不猜其他档位。
+
+升级时保留每条路由原有的具体档位。旧岗位档位只用于读取兼容：已有路由保留原档位，新添加的路由仍从 `high` 开始；旧 `auto` 按未设置处理。为免影响引用旧配置的项目，面板不删除旧字段；调整档位时只写对应路由，并照常备份。
 
 `route <role> --json` 同时显示请求值、支持集合和解析结果。能力按完整模型 ID 区分；同名模型在不同 provider 下不共用档位。需要可复现的离线环境时，用 `TROUPE_MODEL_CATALOG` 指向**脱敏的能力 JSON**，而不是含凭据的 provider 配置。例如：
 
@@ -83,11 +79,15 @@ node bin/troupe.mjs doctor
 
 面板中选择岗位，拖动手柄调整路由，拖入底部删除区移除；键盘可用方向键排序、Delete 移除。修改顺序或档位后点**重新生成代理**，再新建会话。界面不运行模型、不展示工作流进度。由 agent 启动时使用后台进程并返回 URL。
 
-桌面启动器 `panel/start.sh`（Linux/macOS/Bash）和 `panel/start.bat`（Windows）会复用已有服务，否则在后台启动，再打开默认浏览器。Shell 版支持 `TROUPE_PANEL_PORT`、`TROUPE_OPEN`、`TROUPE_NODE` 和 `TROUPE_PANEL_LOG`；旧 `--design editorial|instrument|blueprint` 参数仍可用，均进入同一面板。Windows 版依赖 Node 和系统 curl，可传端口；日志在 `%TEMP%\dev-troupe-panel.log`，测试可用 `DT_PANEL_NOBROWSER=1` 不开浏览器。
+更新插件后，从新版安装副本运行 `panel/start.sh`（Linux/macOS/Bash）或 `panel/start.bat`（Windows）。启动器只复用同一构建且状态正常的面板。首选端口被旧版或其他服务占用时，新版在空闲端口运行，启动器打开并打印实际地址，不关闭原服务。已经打开的标签页不会自动切换。
+
+默认首选端口为 `8787`；可用 `TROUPE_PANEL_PORT` 指定，Windows 也可传位置端口。`TROUPE_NODE`、`TROUPE_PANEL_LOG` 和 `TROUPE_OPEN` 分别指定 Node、日志和浏览器打开器；Windows 的自定义打开器须是可执行文件。只需后台启动时，用 `node src/panel-launcher.mjs --no-browser`；Windows 也支持 `DT_PANEL_NOBROWSER=1`。原有 `--design editorial|instrument|blueprint` 参数仍兼容。
 
 ## 协作与开发验证
 
-中断后从 ZCode 历史记录恢复原会话；CLI 可用 `--resume <sessionId>`。这会恢复上下文，不代表中断前的写入或子任务已经完成。[续跑与快照规则](commands/dev-troupe.md#中断恢复与可选工作流)说明如何核对并继续；不用为普通小任务另建检查点。六岗返回简要结论和一个角色专属 JSON；[角色定义](src/roles.mjs)与[共享结果模板](templates/agents/result.md)是字段和格式的依据。回执本身不会触发返工或自动验收。
+DevTroupe 的 `pick`、`route` 只解析配置；实际派发、续跑和回执由 ZCode 宿主处理。一个短探针成功不保证长规划能交付。遇到空回执，按[中断恢复规则](commands/dev-troupe.md#中断恢复与可选工作流)先核对原运行和产物，再决定是否缩小范围续跑或按配置回退。
+
+中断后从 ZCode 历史记录恢复原会话；宿主 CLI 可用 `--resume <sessionId>`。这恢复的是主会话上下文，不代表中断前的写入或子任务已经完成。六岗返回简要结论和一个角色专属 JSON；[角色定义](src/roles.mjs)与[共享结果模板](templates/agents/result.md)是字段和格式的依据。回执本身不会触发返工或自动验收。
 
 仅在完整源码的插件根目录运行：
 

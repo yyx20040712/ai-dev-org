@@ -2,26 +2,68 @@ import { isLevelToken, loadCapabilities } from './capabilities.mjs';
 import { fail } from './errors.mjs';
 
 export const AUTO_LEVEL = 'auto';
+// A route without a stored level asks for this. It is written only when the
+// model is unknown or known to support it; otherwise the route stays unset.
+export const DEFAULT_LEVEL = 'high';
 
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+// Legacy shape accepted for the role-wide `level` of 7.3.0 and earlier only.
 export function isRequestedLevel(value) {
   return value === AUTO_LEVEL || isLevelToken(value);
 }
 
+// slotLevels entries are the only level setting. 7.3.0 and earlier also stored a
+// role-wide `level` and an `auto` slot value; they stay readable and are never
+// rewritten by a save: a concrete role level applies to the routed slots that have
+// no entry of their own (an `auto` slot never inherits it) and `auto` means
+// unselected. Input is never mutated; invalid values pass through for validation.
+export function migrateRouteLevels(roles) {
+  if (!isObject(roles)) return roles;
+  const migrated = new Map();
+  for (const [role, raw] of Object.entries(roles)) {
+    if (!isObject(raw)) {
+      migrated.set(role, raw);
+      continue;
+    }
+    const roleLevel = isLevelToken(raw.level) ? raw.level : undefined;
+    const stored = isObject(raw.slotLevels) ? raw.slotLevels : null;
+    const entries = [];
+    if (stored) {
+      for (const [slot, value] of Object.entries(stored)) {
+        if (value !== AUTO_LEVEL && value !== null) entries.push([slot, value]);
+      }
+    }
+    if (roleLevel !== undefined) {
+      for (const slot of Array.isArray(raw.slots) ? raw.slots : []) {
+        if (!Object.hasOwn(stored ?? {}, slot)) entries.push([slot, roleLevel]);
+      }
+    }
+    const next = { ...raw };
+    delete next.level;
+    if (stored || entries.length) next.slotLevels = Object.fromEntries(entries);
+    migrated.set(role, next);
+  }
+  return Object.fromEntries(migrated);
+}
+
+// roleConfig must be in route form (migrateRouteLevels): only slotLevels is read.
 export function resolveRouteLevel(role, roleConfig, slotId, model, capabilities = loadCapabilities()) {
-  const requestedLevel = Object.hasOwn(roleConfig.slotLevels ?? {}, slotId)
-    ? roleConfig.slotLevels[slotId] : (roleConfig.level === undefined ? AUTO_LEVEL : roleConfig.level);
+  const has = Object.hasOwn(roleConfig.slotLevels ?? {}, slotId);
+  const selected = has ? roleConfig.slotLevels[slotId] : undefined;
+  if (has && !isLevelToken(selected)) fail(`角色 ${role} 槽位 ${slotId} 的 level 无效`, 'INVALID_CONFIG');
+  const requestedLevel = selected ?? DEFAULT_LEVEL;
   const capability = typeof model === 'string' && Object.hasOwn(capabilities, model) ? capabilities[model] : undefined;
   const levels = capability ? [...capability.levels] : null;
-  if (!isRequestedLevel(requestedLevel)) fail(`角色 ${role} 槽位 ${slotId} 的 level 无效`, 'INVALID_CONFIG');
-  if (requestedLevel === AUTO_LEVEL) {
-    const candidate = capability?.defaultLevel;
-    const level = isLevelToken(candidate) && levels.includes(candidate) ? candidate : null;
-    return { requestedLevel, level, levels, levelStatus: 'auto' };
+  if (selected === undefined) {
+    // Never guess another level for a model known to lack the default.
+    if (levels !== null && !levels.includes(DEFAULT_LEVEL)) return { requestedLevel, level: null, levels, levelStatus: 'unset' };
+    return { requestedLevel, level: DEFAULT_LEVEL, levels, levelStatus: 'default' };
   }
-  if (levels && !levels.includes(requestedLevel)) {
-    fail(`角色 ${role} 槽位 ${slotId}（${model}）不支持档位 ${requestedLevel}；可选：${[AUTO_LEVEL, ...levels].join(', ')}`, 'INVALID_CONFIG');
+  if (levels && !levels.includes(selected)) {
+    fail(`角色 ${role} 槽位 ${slotId}（${model}）不支持档位 ${selected}；可选：${levels.join(', ') || '无'}`, 'INVALID_CONFIG');
   }
-  return { requestedLevel, level: requestedLevel, levels, levelStatus: levels === null ? 'unverified' : 'explicit' };
+  return { requestedLevel, level: selected, levels, levelStatus: levels === null ? 'unverified' : 'explicit' };
 }
 
 function reviewRole(title, description, location) {
