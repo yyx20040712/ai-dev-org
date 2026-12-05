@@ -4,7 +4,7 @@
     {
       "name": "dev-troupe",
       "source": ".",
-      "version": "7.3.2",
+      "version": "7.3.3",
       "description": "ZCode 开发协作插件：按模型能力配置六类子智能体，分别审核计划和实现，支持开放提问、有序回退和结构化结果。",
       "displayName": "DevTroupe 开发剧团",
       "displayName_i18n": {

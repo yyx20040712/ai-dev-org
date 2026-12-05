@@ -1,6 +1,6 @@
 {
   "name": "dev-troupe",
-  "version": "7.3.2",
+  "version": "7.3.3",
   "private": true,
   "description": "Configure six ZCode development roles with independent plan and implementation reviews, open questions, model-specific reasoning levels, and structured results.",
   "type": "module",
