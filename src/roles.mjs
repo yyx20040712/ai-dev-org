@@ -47,8 +47,14 @@ export function migrateRouteLevels(roles) {
   return Object.fromEntries(migrated);
 }
 
+export function levelConflictMessage(role, slotId, model, requestedLevel, levels) {
+  return `角色 ${role} 槽位 ${slotId}（${model}）不支持档位 ${requestedLevel}；可选：${levels.join(', ') || '无'}`;
+}
+
 // roleConfig must be in route form (migrateRouteLevels): only slotLevels is read.
-export function resolveRouteLevel(role, roleConfig, slotId, model, capabilities = loadCapabilities()) {
+// With allowLevelConflicts a selected level the model does not offer is reported as
+// a conflict instead of failing; invalid tokens and everything else still fail.
+export function resolveRouteLevel(role, roleConfig, slotId, model, capabilities = loadCapabilities(), { allowLevelConflicts = false } = {}) {
   const has = Object.hasOwn(roleConfig.slotLevels ?? {}, slotId);
   const selected = has ? roleConfig.slotLevels[slotId] : undefined;
   if (has && !isLevelToken(selected)) fail(`角色 ${role} 槽位 ${slotId} 的 level 无效`, 'INVALID_CONFIG');
@@ -61,7 +67,8 @@ export function resolveRouteLevel(role, roleConfig, slotId, model, capabilities 
     return { requestedLevel, level: DEFAULT_LEVEL, levels, levelStatus: 'default' };
   }
   if (levels && !levels.includes(selected)) {
-    fail(`角色 ${role} 槽位 ${slotId}（${model}）不支持档位 ${selected}；可选：${levels.join(', ') || '无'}`, 'INVALID_CONFIG');
+    if (allowLevelConflicts) return { requestedLevel, level: null, levels, levelStatus: 'conflict' };
+    fail(levelConflictMessage(role, slotId, model, selected, levels), 'INVALID_CONFIG');
   }
   return { requestedLevel, level: selected, levels, levelStatus: levels === null ? 'unverified' : 'explicit' };
 }

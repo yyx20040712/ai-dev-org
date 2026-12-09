@@ -1,14 +1,14 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, readDefaultConfig, updateUserConfig, userConfigPath } from './config.mjs';
 import { inventory } from './router.mjs';
-import { assertRole, AUTO_LEVEL } from './roles.mjs';
-import { isLevelToken, loadCapabilities } from './capabilities.mjs';
+import { assertRole, AUTO_LEVEL, resolveRouteLevel } from './roles.mjs';
+import { capabilityMessage, capabilitySource, inspectCapabilities, isLevelToken } from './capabilities.mjs';
 import { defaultAgentsDir, syncAgents } from './agents.mjs';
+import { panelTargets, withTargetLocks } from './panel-runtime.mjs';
 
 const PLUGIN_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const PANEL_HTML = path.join(PLUGIN_ROOT, 'panel', 'index.html');
@@ -28,42 +28,34 @@ function readPanelBuild() {
 // Do not report newer on-disk code as the build of an already running process.
 const panelBuild = readPanelBuild();
 
-function capabilitySources(injected, home) {
-  if (injected !== undefined) return ['injected'];
-  const env = process.env;
-  if (env.TROUPE_MODEL_CATALOG !== undefined) return ['catalog', path.resolve(env.TROUPE_MODEL_CATALOG)];
-  return ['host', env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE ? path.resolve(env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE) : null,
-    path.resolve(env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE
-      || path.join(env.ZCODE_DATA_BASE_DIR || home, '.zcode', 'v2', 'provider_config.json'))];
-}
-
-function capturePanel({ configPath, agentsDir = defaultAgentsDir(), capabilities: injected } = {}) {
+function capturePanel({ configPath, agentsDir = defaultAgentsDir(), source = capabilitySource(), capabilities: injected } = {}) {
   const html = fs.readFileSync(PANEL_HTML);
   const defaults = readDefaultConfig();
   const build = digest(JSON.stringify([panelBuild.hashes, digest(html), defaults]));
-  const home = os.homedir();
   const configOptions = { configPath: path.resolve(userConfigPath(configPath)), includeProject: false, defaults };
   const target = path.resolve(agentsDir);
-  const profile = digest(JSON.stringify([configOptions.configPath, target, home, capabilitySources(injected, home)]));
-  const getCapabilities = () => injected ?? loadCapabilities();
-  const identity = (capabilities) => ({
-    version: panelBuild.version,
-    build,
-    profile,
-    scope: digest(JSON.stringify([profile, Object.keys(capabilities).sort().map((model) => [model, capabilities[model].levels])])),
+  const targets = panelTargets({ configPath: configOptions.configPath, agentsDir: target });
+  const profile = digest(JSON.stringify([targets, injected === undefined ? source : 'injected']));
+  const snapshot = injected === undefined ? () => inspectCapabilities(source) : () => ({
+    status: 'ready', reason: null, source: 'injected', revision: digest(JSON.stringify(injected)), capabilities: injected,
   });
-  const capabilities = getCapabilities();
-  // Validate the current config before even considering a different port.
-  panelState(configOptions, capabilities);
-  return { html, configOptions, agentsDir: target, getCapabilities, identity, launchIdentity: identity(capabilities) };
+  const identity = ({ status, reason, revision }) => ({
+    version: panelBuild.version, build, profile, configKey: targets.config, agentsKey: targets.agents,
+    sourceStatus: status, sourceReason: reason,
+    scope: digest(JSON.stringify([profile, revision])),
+  });
+  const initial = snapshot();
+  // Structural errors must not be mistaken for an occupied port.
+  panelState(configOptions, initial.capabilities);
+  return { html, configOptions, agentsDir: target, snapshot, identity, targets, initial, launchIdentity: identity(initial) };
 }
 
-export function panelLaunchIdentity() {
-  return capturePanel().launchIdentity;
+export function panelLaunchIdentity(options) {
+  return capturePanel(options).launchIdentity;
 }
 
 export function samePanelIdentity(left, right) {
-  return left?.version === right.version && left.build === right.build && left.scope === right.scope;
+  return Boolean(left && right && left.version === right.version && left.build === right.build && left.scope === right.scope);
 }
 
 function json(response, status, value) {
@@ -101,43 +93,106 @@ function readBody(request) {
 }
 
 function panelState(configOptions, capabilities) {
-  const { config, sources } = loadConfig({ ...configOptions, capabilities });
+  const { config, sources } = loadConfig({ ...configOptions, capabilities, allowLevelConflicts: true });
   return {
     configPath: sources.userPath,
     slots: Object.entries(config.slots).map(([id, slot]) => ({ id, ...slot, levels: capabilities[slot.model]?.levels ?? null })),
-    roles: inventory(config, capabilities).map(({ role, title, description, routes }) => ({
-      role, title, description,
-      slotLevels: config.roles[role]?.slotLevels ?? {},
-      routes: routes.map(({ slot, agent, model, label, multimodal, level, requestedLevel, levels, levelStatus }) => ({
-        slot, agent, model, label, multimodal, level, requestedLevel, levels, levelStatus,
-      })),
-    })),
+    roles: inventory(config, capabilities, { allowLevelConflicts: true }).map(({ role, title, description, routes }) => {
+      const settings = config.roles[role] ?? {};
+      const slotLevels = settings.slotLevels ?? {};
+      const inactiveLevelConflicts = [];
+      for (const slot of Object.keys(slotLevels)) {
+        if (settings.slots?.includes(slot)) continue;
+        const { levelStatus, requestedLevel } = resolveRouteLevel(role, settings, slot, config.slots[slot].model,
+          capabilities, { allowLevelConflicts: true });
+        if (levelStatus === 'conflict') inactiveLevelConflicts.push({ slot, requestedLevel });
+      }
+      return {
+        role, title, description, slotLevels, inactiveLevelConflicts,
+        routes: routes.map(({ slot, agent, model, label, multimodal, level, requestedLevel, levels, levelStatus }) => ({
+          slot, agent, model, label, multimodal, level, requestedLevel, levels, levelStatus,
+        })),
+      };
+    }),
   };
 }
 
-export function createPanelServer({ expectedIdentity, ...options } = {}) {
-  const { html, configOptions, agentsDir, getCapabilities, identity, launchIdentity } = capturePanel(options);
+function panelError(status, code, message) {
+  return Object.assign(new Error(message), { status, code });
+}
+
+export function createPanelServer({ expectedIdentity, managed, ...options } = {}) {
+  const { html, configOptions, agentsDir, snapshot, identity, targets, initial, launchIdentity } = capturePanel(options);
   if (expectedIdentity && !samePanelIdentity(launchIdentity, expectedIdentity)) {
     throw new Error('面板启动期间构建或本机配置作用域已变更，请重试');
   }
+  if (initial.status !== 'ready') throw panelError(503, 'CAPABILITY_UNAVAILABLE', capabilityMessage(initial));
+  const instanceId = managed?.instanceId ?? randomUUID();
+  const leaseMs = managed?.leaseMs ?? null;
+  const readState = ({ capabilities, ...capability }) => {
+    const state = panelState(configOptions, capabilities);
+    return { ...state, instanceId, leaseMs,
+      revision: digest(JSON.stringify([instanceId, capability.revision, state])),
+      capability: { ...capability, message: capability.status === 'ready' ? null : capabilityMessage(capability) },
+    };
+  };
   let writes = Promise.resolve();
-  const enqueue = (operation) => {
-    const result = writes.then(operation);
+  let stopping = false;
+  let timer;
+  let startupUntil;
+  const leases = new Map();
+  function shutdown() {
+    if (stopping) return;
+    stopping = true;
+    clearTimeout(timer);
+    void writes.then(() => {
+      server.close();
+      server.closeIdleConnections?.();
+      const force = setTimeout(() => server.closeAllConnections?.(), 5_000);
+      force.unref();
+      server.once('close', () => clearTimeout(force));
+    });
+  }
+  function scheduleLeaseExpiry() {
+    clearTimeout(timer);
+    const now = Date.now();
+    for (const [tab, expiry] of leases) if (expiry <= now) leases.delete(tab);
+    let lastExpiry = startupUntil;
+    for (const expiry of leases.values()) lastExpiry = Math.max(lastExpiry, expiry);
+    if (now >= lastExpiry) shutdown();
+    else {
+      timer = setTimeout(scheduleLeaseExpiry, lastExpiry - now);
+      timer.unref();
+    }
+  }
+
+  const checkInstance = (body) => {
+    if (body.instanceId !== instanceId) throw panelError(409, 'PANEL_INSTANCE_CHANGED', '面板实例已变更，请从启动器重新打开');
+  };
+  const enqueue = (body, operation) => {
+    checkInstance(body);
+    if (stopping) throw panelError(503, 'PANEL_STOPPING', '面板正在停止，请从启动器重新打开');
+    const result = writes.then(() => withTargetLocks(targets, () => {
+      const current = snapshot();
+      if (current.status !== 'ready') throw panelError(503, 'CAPABILITY_UNAVAILABLE', capabilityMessage(current));
+      if (body.revision !== readState(current).revision) throw panelError(409, 'PANEL_REVISION_CHANGED', '配置或模型档位已变更，请刷新后重试');
+      return operation(current);
+    }));
     writes = result.catch(() => {});
     return result;
   };
 
-  const updateRole = (role, edit) => enqueue(() => {
-    const capabilities = getCapabilities();
+  const updateRole = (body, role, edit) => enqueue(body, (current) => {
+    const { capabilities } = current;
+    const config = loadConfig({ ...configOptions, capabilities, allowLevelConflicts: true }).config;
     const result = updateUserConfig({
-      configPath: configOptions.configPath, defaults: configOptions.defaults, capabilities,
-      mutate(config) {
-        config.roles ??= {};
-        // updateUserConfig supplies the normalized user layer, never the project layer.
-        edit(config.roles[role] ??= {}, capabilities);
+      configPath: configOptions.configPath, defaults: configOptions.defaults, capabilities, allowExistingLevelConflicts: true,
+      mutate(layer) {
+        layer.roles ??= {};
+        edit(layer.roles[role] ??= {}, config, capabilities);
       },
     });
-    return { ok: true, roles: result.roles[role], state: panelState(configOptions, capabilities) };
+    return { ok: true, roles: result.roles[role], state: readState(current) };
   });
 
   const server = http.createServer(async (request, response) => {
@@ -159,11 +214,11 @@ export function createPanelServer({ expectedIdentity, ...options } = {}) {
         return;
       }
       if (request.method === 'GET' && url.pathname === '/api/identity') {
-        json(response, 200, identity(getCapabilities()));
+        json(response, 200, { ...identity(snapshot()), instanceId });
         return;
       }
       if (request.method === 'GET' && url.pathname === '/api/state') {
-        json(response, 200, panelState(configOptions, getCapabilities()));
+        json(response, 200, readState(snapshot()));
         return;
       }
       if (request.method !== 'POST') {
@@ -179,13 +234,33 @@ export function createPanelServer({ expectedIdentity, ...options } = {}) {
         return;
       }
       const body = await readBody(request);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('请求 JSON 必须是对象');
 
-      if (url.pathname === '/api/order') {
+      if (url.pathname === '/api/lease' && leaseMs !== null) {
+        checkInstance(body);
+        if (stopping) throw panelError(503, 'PANEL_STOPPING', '面板正在停止，请从启动器重新打开');
+        if (typeof body.tabId !== 'string' || !/^[A-Za-z0-9-]{1,80}$/.test(body.tabId)) throw new Error('无效标签页标识');
+        leases.set(body.tabId, Date.now() + leaseMs);
+        scheduleLeaseExpiry();
+        json(response, 200, { ok: true });
+        return;
+      }
+      if (url.pathname === '/api/stop' && managed) {
+        if (body.instanceId !== instanceId || typeof body.token !== 'string'
+          || !timingSafeEqual(Buffer.from(digest(body.token)), Buffer.from(digest(managed.token)))) {
+          json(response, 403, { error: '拒绝未授权的面板停止请求' });
+          return;
+        }
+        json(response, 200, { ok: true });
+        shutdown();
+        return;
+      }
+      if (url.pathname === '/api/edit/order') {
         const role = assertRole(body.role);
         if (!Array.isArray(body.slots)) throw new Error('slots 必须是数组');
-        const result = await updateRole(role, (settings, capabilities) => {
+        const result = await updateRole(body, role, (settings, config) => {
           if (isLevelToken(settings.level)) {
-            const existing = settings.slots ?? loadConfig({ ...configOptions, capabilities }).config.roles[role]?.slots ?? [];
+            const existing = config.roles[role]?.slots ?? [];
             for (const slot of body.slots) {
               if (typeof slot !== 'string' || existing.includes(slot) || Object.hasOwn(settings.slotLevels ?? {}, slot)) continue;
               // In legacy files AUTO_LEVEL marks an unselected route, bypassing the old role-wide value.
@@ -197,23 +272,35 @@ export function createPanelServer({ expectedIdentity, ...options } = {}) {
         json(response, 200, result);
         return;
       }
-      if (url.pathname === '/api/level') {
+      if (url.pathname === '/api/edit/level') {
         const role = assertRole(body.role);
         const { slot, level } = body;
         if (typeof slot !== 'string' || !slot) throw new Error('必须指定路由槽位');
-        if (!isLevelToken(level)) throw new Error('无效思考档位');
-        const { state } = await updateRole(role, (settings, capabilities) => {
-          // Validate inherited route order without persisting it in the user layer.
-          const slots = settings.slots ?? loadConfig({ ...configOptions, capabilities }).config.roles[role]?.slots;
-          if (!slots?.includes(slot)) throw new Error(`岗位 ${role} 没有该槽位路由`);
+        if (level !== null && !isLevelToken(level)) throw new Error('无效思考档位');
+        const { state } = await updateRole(body, role, (settings, config, capabilities) => {
+          const effective = config.roles[role];
+          if (level === null) {
+            const model = config.slots[slot]?.model;
+            if (!model || !effective || resolveRouteLevel(role, effective, slot, model, capabilities,
+              { allowLevelConflicts: true }).levelStatus !== 'conflict') throw new Error('只能清除已失效的路由档位');
+            // Also masks an invalid legacy role-wide value instead of inheriting it again.
+            (settings.slotLevels ??= {})[slot] = AUTO_LEVEL;
+            return;
+          }
+          if (!effective?.slots.includes(slot)) throw new Error(`岗位 ${role} 没有该槽位路由`);
+          const model = config.slots[slot].model;
+          const levels = capabilities[model]?.levels;
+          if (!levels) throw new Error(`岗位 ${role} 槽位 ${slot}（${model}）的思考档位未知，无法保存`);
+          if (!levels.includes(level)) {
+            throw new Error(`岗位 ${role} 槽位 ${slot}（${model}）不支持档位 ${level}；可选：${levels.join(', ') || '无'}`);
+          }
           (settings.slotLevels ??= {})[slot] = level;
         });
         json(response, 200, { ok: true, state });
         return;
       }
-      if (url.pathname === '/api/sync') {
-        const result = await enqueue(() => {
-          const capabilities = getCapabilities();
+      if (url.pathname === '/api/edit/sync') {
+        const result = await enqueue(body, ({ capabilities }) => {
           const { config } = loadConfig({ ...configOptions, capabilities });
           return syncAgents({ config, agentsDir, capabilities });
         });
@@ -225,9 +312,19 @@ export function createPanelServer({ expectedIdentity, ...options } = {}) {
       const localFailure = request.method === 'GET'
         || ['CONFIG_READ', 'INVALID_JSON', 'INVALID_MODEL_CATALOG', 'CONFIG_SECRET', 'INVALID_AGENT_MANIFEST', 'SYNC_INCOMPLETE'].includes(error.code)
         || /^E[A-Z0-9]+$/.test(error.code || '');
-      json(response, localFailure ? 500 : 400, { error: error.message });
+      if (error.status) json(response, error.status, { error: error.message, code: error.code });
+      else if (error.code === 'TARGET_LOCK_TIMEOUT') json(response, 409, { error: error.message, code: error.code });
+      else json(response, localFailure ? 500 : 400, { error: error.message });
     }
   });
+  server.stopPanel = shutdown;
+  if (leaseMs !== null) {
+    server.once('listening', () => {
+      startupUntil = Date.now() + leaseMs;
+      scheduleLeaseExpiry();
+    });
+    server.once('close', () => clearTimeout(timer));
+  }
   return server;
 }
 

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TroupeError, fail } from './errors.mjs';
 import { loadCapabilities } from './capabilities.mjs';
-import { isRequestedLevel, migrateRouteLevels, resolveRouteLevel, ROLE_NAMES } from './roles.mjs';
+import { isRequestedLevel, levelConflictMessage, migrateRouteLevels, resolveRouteLevel, ROLE_NAMES } from './roles.mjs';
 
 export const PLUGIN_ROOT = fileURLToPath(new URL('../', import.meta.url));
 export const DEFAULT_CONFIG_PATH = path.join(PLUGIN_ROOT, 'config', 'default.json');
@@ -98,9 +98,13 @@ export function isModelId(value) {
     && value.includes('/') && value.split('/').every(Boolean);
 }
 
-export function validateConfig(config, capabilities = loadCapabilities()) {
+// Validation keeps capability level conflicts apart from every other problem, so
+// callers may skip only those. Structural, token, secret and reference issues are
+// always reported.
+function inspectConfig(config, capabilities, { allowLevelConflicts = false } = {}) {
   const issues = [];
-  if (!isObject(config)) return ['配置顶层必须是对象'];
+  const conflicts = [];
+  if (!isObject(config)) return { issues: ['配置顶层必须是对象'], conflicts };
   if (config.schemaVersion !== 1) issues.push('schemaVersion 必须为 1');
   for (const key of Object.keys(config)) {
     if (!['schemaVersion', 'slots', 'roles'].includes(key)) issues.push(`未知顶层字段：${key}`);
@@ -162,15 +166,25 @@ export function validateConfig(config, capabilities = loadCapabilities()) {
         issues.push(`角色 ${role} 引用了不存在的槽位 ${id}`);
         continue;
       }
+      let resolution;
       try {
-        resolveRouteLevel(role, roleConfig, id, config.slots[id].model, capabilities);
+        resolution = resolveRouteLevel(role, roleConfig, id, config.slots[id].model, capabilities, { allowLevelConflicts: true });
       } catch (error) {
         if (error.code !== 'INVALID_CONFIG') throw error;
         issues.push(error.message);
+        continue;
       }
+      if (resolution.levelStatus !== 'conflict') continue;
+      const message = levelConflictMessage(role, id, config.slots[id].model, resolution.requestedLevel, resolution.levels);
+      conflicts.push({ role, slot: id, requestedLevel: resolution.requestedLevel, levels: resolution.levels, message });
+      if (!allowLevelConflicts) issues.push(message);
     }
   }
-  return issues;
+  return { issues, conflicts };
+}
+
+export function validateConfig(config, capabilities = loadCapabilities(), options) {
+  return inspectConfig(config, capabilities, options).issues;
 }
 
 export function assertValidConfig(config, capabilities) {
@@ -192,7 +206,7 @@ function defaultLayer(defaults) {
   return defaults;
 }
 
-export function loadConfig({ configPath, projectDir = process.cwd(), includeProject = true, capabilities, defaults } = {}) {
+export function loadConfig({ configPath, projectDir = process.cwd(), includeProject = true, capabilities, defaults, allowLevelConflicts = false } = {}) {
   const defaultPath = DEFAULT_CONFIG_PATH;
   const userPath = userConfigPath(configPath);
   const projectPath = includeProject && projectDir ? path.join(path.resolve(projectDir), '.zcode', 'dev-troupe.json') : null;
@@ -206,7 +220,8 @@ export function loadConfig({ configPath, projectDir = process.cwd(), includeProj
   }
   const merged = mergeConfigLayers(base, user, project);
   // Validate what the files say, then hand out route-only levels. Reading never rewrites a file.
-  assertValidConfig(merged, capabilities);
+  const issues = inspectConfig(merged, capabilities, { allowLevelConflicts }).issues;
+  if (issues.length) throw new TroupeError(`配置无效：\n- ${issues.join('\n- ')}`, 'INVALID_CONFIG');
   const config = { ...merged, roles: migrateRouteLevels(merged.roles) };
   return {
     config,
@@ -220,9 +235,7 @@ function emptyConfig(defaults) {
   return defaultLayer(defaults);
 }
 
-export function writeUserConfig(config, configPath, { createOnly = false, capabilities, defaults } = {}) {
-  assertValidConfig(mergeConfigLayers(defaultLayer(defaults), config), capabilities);
-  const target = userConfigPath(configPath);
+function writeConfigFile(config, target, { createOnly = false } = {}) {
   const directory = path.dirname(target);
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   try {
@@ -258,15 +271,40 @@ export function writeUserConfig(config, configPath, { createOnly = false, capabi
   return target;
 }
 
+export function writeUserConfig(config, configPath, { createOnly = false, capabilities, defaults } = {}) {
+  assertValidConfig(mergeConfigLayers(defaultLayer(defaults), config), capabilities);
+  return writeConfigFile(config, userConfigPath(configPath), { createOnly });
+}
+
+const conflictKey = (conflict) => `${conflict.role}\0${conflict.slot}\0${conflict.requestedLevel}`;
+
 // Saves the user layer alone through the usual validation, backup and atomic write.
 // Only what the editor changed is written: a legacy role level or `auto` slot that
 // is already in the file stays there, so no other layer's effective level moves.
-export function updateUserConfig({ configPath, mutate, capabilities, defaults } = {}) {
+// With allowExistingLevelConflicts, a capability conflict that was already in the
+// file may stay or be repaired, but a new one (or one moved to another unsupported
+// value) is refused; every non-level issue is still fatal.
+export function updateUserConfig({ configPath, mutate, capabilities, defaults, allowExistingLevelConflicts = false } = {}) {
   const target = userConfigPath(configPath);
   const current = readJson(target, { optional: true }) ?? emptyConfig(defaults);
   const next = normalizeConfigLayer(current);
+  if (!allowExistingLevelConflicts) {
+    mutate(next);
+    writeUserConfig(next, target, { capabilities, defaults });
+    return next;
+  }
+  const base = defaultLayer(defaults);
+  const before = inspectConfig(mergeConfigLayers(base, next), capabilities, { allowLevelConflicts: true });
+  const existing = new Set(before.conflicts.map(conflictKey));
   mutate(next);
-  writeUserConfig(next, target, { capabilities, defaults });
+  const after = inspectConfig(mergeConfigLayers(base, next), capabilities);
+  const conflicts = new Set(after.conflicts.map((conflict) => conflict.message));
+  const blocking = [
+    ...after.issues.filter((issue) => !conflicts.has(issue)),
+    ...after.conflicts.filter((conflict) => !existing.has(conflictKey(conflict))).map((conflict) => conflict.message),
+  ];
+  if (blocking.length) throw new TroupeError(`配置无效：\n- ${blocking.join('\n- ')}`, 'INVALID_CONFIG');
+  writeConfigFile(next, target);
   return next;
 }
 

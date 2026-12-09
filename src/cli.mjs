@@ -1,7 +1,8 @@
 import fs from 'node:fs';
-import { initConfig, loadConfig } from './config.mjs';
-import { loadCapabilities } from './capabilities.mjs';
+import { initConfig, loadConfig, userConfigPath, validateConfig } from './config.mjs';
+import { capabilityMessage, inspectCapabilities, loadCapabilities } from './capabilities.mjs';
 import { doctorAgents, defaultAgentsDir, syncAgents } from './agents.mjs';
+import { panelTargets, withTargetLocks } from './panel-runtime.mjs';
 import { inventory, pickRole, routeRole } from './router.mjs';
 import { listWorkflows, loadWorkflow, planWorkflow } from './workflow.mjs';
 
@@ -18,7 +19,9 @@ const HELP = `DevTroupe 开发剧团 · 主控做导演，六岗按需上场
   workflow list               列出可选工作流模板
   workflow show <id>          查看一个工作流模板
   workflow plan <id>          dry-run 展开批次计划，不写文件
-  panel [--port <端口>]        启动本机配置面板，不自动打开浏览器
+  panel [--port <端口>]        前台启动本机配置面板，不自动打开浏览器
+  panel status                查看本机后台面板状态
+  panel stop [--instance <ID>] 停止已登记的后台面板
 
 通用参数：
   --config <文件>              指定用户配置（或设置 TROUPE_CONFIG）
@@ -31,7 +34,7 @@ const HELP = `DevTroupe 开发剧团 · 主控做导演，六岗按需上场
   --help                       显示本帮助
 `;
 
-const VALUE_FLAGS = new Set(['--config', '--project', '--agents-dir', '--backup-dir', '--port']);
+const VALUE_FLAGS = new Set(['--config', '--project', '--agents-dir', '--backup-dir', '--port', '--instance']);
 const BOOLEAN_FLAGS = new Set(['--json', '--no-project', '--help', '--version']);
 
 function parseArgs(argv) {
@@ -49,14 +52,19 @@ function parseArgs(argv) {
   return options;
 }
 
-function loadFor(options, capabilities = loadCapabilities()) {
+function loadFor(options, capabilities = loadCapabilities(), configOptions = {}) {
   const loaded = loadConfig({
     configPath: options.config,
     projectDir: options.project,
     includeProject: !options['no-project'],
     capabilities,
+    ...configOptions,
   });
   return { ...loaded, capabilities };
+}
+
+function cliCapabilities(injected) {
+  return injected === undefined ? inspectCapabilities() : { status: 'ready', reason: null, source: 'injected', capabilities: injected };
 }
 
 function formatLevel(route) {
@@ -66,19 +74,27 @@ function formatLevel(route) {
   return route.levels.length ? `未设置：模型不支持 ${route.requestedLevel}` : '模型无档位';
 }
 
-function doctorReport(options, capabilities) {
-  const loaded = loadFor(options, capabilities);
+function doctorReport(options, injected) {
+  const { capabilities, ...capability } = cliCapabilities(injected);
+  const loaded = loadFor(options, capabilities, { allowLevelConflicts: true });
   const issues = [];
   const warnings = [];
   if (!loaded.hasUser) issues.push(`用户配置不存在：${loaded.sources.userPath}；请运行 troupe init`);
-  const items = inventory(loaded.config, loaded.capabilities);
+  const items = inventory(loaded.config, capabilities, { allowLevelConflicts: true });
   const disabledRoles = items.filter((item) => item.routes.length === 0).map((item) => item.role);
   if (disabledRoles.length === items.length) issues.push('所有角色都未配置模型；请先添加至少一个有效路由');
-  const agents = doctorAgents(loaded.config, options['agents-dir'] || defaultAgentsDir(), loaded.capabilities);
-  issues.push(...agents.issues);
-  warnings.push(...agents.warnings);
+  const levelIssues = validateConfig(loaded.config, capabilities);
+  if (capability.status !== 'ready') issues.push(capabilityMessage(capability));
+  issues.push(...levelIssues);
+  const agents = capability.status === 'ready' && levelIssues.length === 0
+    ? doctorAgents(loaded.config, options['agents-dir'] || defaultAgentsDir(), capabilities) : null;
+  if (agents) {
+    issues.push(...agents.issues);
+    warnings.push(...agents.warnings);
+  }
   return {
     ok: issues.length === 0,
+    capability,
     configPath: loaded.sources.userPath,
     projectOverride: loaded.hasProject ? loaded.sources.projectPath : null,
     roles: items.map((item) => ({ role: item.role, routes: item.routes.length })),
@@ -160,7 +176,8 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
 
     if (command === 'init') {
       if (role) throw new Error('init 不接受位置参数');
-      const result = initConfig({ configPath: options.config, capabilities: injected });
+      const { config } = panelTargets({ configPath: userConfigPath(options.config), agentsDir: defaultAgentsDir() });
+      const result = await withTargetLocks([config], () => initConfig({ configPath: options.config, capabilities: injected }));
       write(options.json
         ? JSON.stringify(result, null, 2)
         : `${result.existing ? '配置已存在，未覆盖' : '配置已创建'}：${result.configPath}`);
@@ -197,12 +214,13 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
 
     if (command === 'sync') {
       if (role) throw new Error('sync 不接受位置参数');
-      const { config, capabilities } = loadFor(options, injected);
-      const result = syncAgents({
-        config,
-        capabilities,
-        agentsDir: options['agents-dir'] || defaultAgentsDir(),
-        backupDir: options['backup-dir'],
+      const agentsDir = options['agents-dir'] || defaultAgentsDir();
+      const targets = panelTargets({ configPath: userConfigPath(options.config), agentsDir });
+      const result = await withTargetLocks(targets, () => {
+        const snapshot = cliCapabilities(injected);
+        if (snapshot.status !== 'ready') throw new Error(capabilityMessage(snapshot));
+        const { config, capabilities } = loadFor(options, snapshot.capabilities);
+        return syncAgents({ config, capabilities, agentsDir, backupDir: options['backup-dir'] });
       });
       if (options.json) write(JSON.stringify(result, null, 2));
       else {
@@ -229,14 +247,32 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
     }
 
     if (command === 'panel') {
-      if (role) throw new Error('panel 不接受位置参数');
-      const { startPanel } = await import('./panel.mjs');
-      const server = await startPanel({
-        port: options.port,
-        configPath: options.config,
-        capabilities: injected,
-        agentsDir: options['agents-dir'] || defaultAgentsDir(),
-      });
+      const panelOptions = { port: options.port, configPath: options.config, agentsDir: options['agents-dir'] || defaultAgentsDir() };
+      const { startForegroundPanel, panelStatus, panelStop } = await import('./panel-launcher.mjs');
+      if (role === 'status') {
+        const result = await panelStatus(panelOptions);
+        if (options.json) write(JSON.stringify(result, null, 2));
+        else {
+          for (const { instanceId, url, version, sourceStatus, relation } of result.instances) {
+            write(`${url} · ${version} · ${sourceStatus} · ${relation} · ${instanceId}`);
+          }
+          for (const { url, kind } of result.foreign) write(`${url} · ${kind}（当前启动器不管理）`);
+          if (!result.instances.length && !result.foreign.length) write('没有运行中的面板');
+        }
+        return 0;
+      }
+      if (role === 'stop') {
+        const result = await panelStop({ ...panelOptions, instanceId: options.instance });
+        if (options.json) write(JSON.stringify(result, null, 2));
+        else {
+          for (const { port, instanceId } of result.stopped) write(`面板已停止：127.0.0.1:${port} · ${instanceId}`);
+          for (const { url } of result.foreign) write(`${url} 不是已登记后台面板，请按原启动方式停止`);
+          if (!result.stopped.length && !result.foreign.length) write('没有可停止的后台面板');
+        }
+        return 0;
+      }
+      if (role) throw new Error('未知 panel 子命令；可选：status, stop');
+      const server = await startForegroundPanel({ ...panelOptions, capabilities: injected });
       write(`面板已启动：http://127.0.0.1:${server.address().port} （不会自动打开浏览器；Ctrl+C 停止）`);
       return 0;
     }

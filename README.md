@@ -61,7 +61,9 @@ node bin/troupe.mjs doctor
 }
 ```
 
-空数组表示明确无档，未收录表示未知。`TROUPE_MODEL_CATALOG` 替换自动发现的目录；文件损坏会报错。不指定时，插件只读取 ZCode v1 活动配置中的模型能力：宿主可通过 `ZCODE_BUILTIN_PROVIDER_CONFIG_FILE` 和 `ZCODE_PERSONAL_PROVIDER_CONFIG_FILE` 指定文件。独立终端没有宿主路径时，只尝试数据目录下的个人 `provider_config.json`，不猜缓存版本；因此独立终端与宿主内显示的已知档位可能不同。不要把含凭据的 provider 文件当脱敏目录共享。
+空数组表示明确无档，未收录表示未知。`TROUPE_MODEL_CATALOG` 完全替换宿主来源；不要把含凭据的 provider 文件当脱敏目录共享。不指定时，正常从 ZCode 会话启动，宿主通过 `ZCODE_BUILTIN_PROVIDER_CONFIG_FILE` 和 `ZCODE_PERSONAL_PROVIDER_CONFIG_FILE` 提供活动 v1 配置。独立终端可以复用同一配置下已运行的健康后台面板；没有健康实例时，请从 ZCode 启动或提供脱敏目录。面板和 `sync` 不会只读个人配置就继续工作，也不猜宿主缓存版本；`doctor` 会报告来源问题。
+
+模型档位有三种不同的状态，不能混为一谈。**冲突**：宿主撤销某个已保存档位后，候选集合可判定，旧值会在面板标为「不支持」，可逐条换成支持的值或按既有规则清除，未修正前不能重新生成代理。**未知**：整个模型条目未收录，或需要检查服务地址才能判定时，旧值保留并标为未核实；不能在面板新增未经核实的档位，也不自动猜档或降档。**来源损坏/不可用**：来源缺失、不可读、schema 不支持或字段类型错误时，状态不是普通的未知档位；界面仍可读取，但禁止依赖能力的写入，`sync` 在变更代理前停止，修复来源后刷新。
 
 宿主未声明、需要检查服务地址才能判定、或无法安全写入档案的档位，均按未知处理。模型有档位声明不等于账号可用或上游在线；遇到不一致，应修正本地能力来源，而不是自动尝试或静默降档。
 
@@ -72,16 +74,19 @@ node bin/troupe.mjs doctor
 | `init` / `doctor` | 创建用户空配置 / 核对配置和档案。 |
 | `list` / `route ROLE` / `pick ROLE` | 查看六岗 / 列出该岗完整顺序和档位 / 只取首选代理名。`pick` 不探活。 |
 | `sync` | 在 `~/.zcode/agents/` 生成 `ops-<role>-<slot>.md`，更新 `.dev-troupe.json` 清单。覆盖或移除前备份，只清理清单登记的过期受管档案。 |
-| `panel [--port PORT]` | 在 `127.0.0.1` 启动面板，默认端口 8787，不自动开浏览器。 |
+| `panel [--port PORT]` | 在 `127.0.0.1` 前台启动面板，默认端口 8787，不自动开浏览器；按 `Ctrl+C` 停止。 |
+| `panel status` / `panel stop [--instance ID]` | 查看实际地址、版本和实例，或停止已登记的后台面板。 |
 | `workflow list` / `workflow show ID` / `workflow plan ID` | 列出、查看或展开 `quick-fix`、`feature`、`visual-change`。`plan` 仅输出计划，不执行、不写文件。 |
 
 `--json` 输出机器可读结果；`--project DIR` 选择项目目录，`--agents-dir DIR` 隔离生成与检查，`--backup-dir DIR` 指定覆盖备份。默认档案备份在 `~/.zcode/archive/`。`--help` 列出完整参数。
 
 面板中选择岗位，拖动手柄调整路由，拖入底部删除区移除；键盘可用方向键排序、Delete 移除。修改顺序或档位后点**重新生成代理**，再新建会话。界面不运行模型、不展示工作流进度。由 agent 启动时使用后台进程并返回 URL。
 
-更新插件后，从新版安装副本运行 `panel/start.sh`（Linux/macOS/Bash）或 `panel/start.bat`（Windows）。启动器只复用同一构建且状态正常的面板。首选端口被旧版或其他服务占用时，新版在空闲端口运行，启动器打开并打印实际地址，不关闭原服务。已经打开的标签页不会自动切换。
+升级前先停止旧版后台面板；它不识别新版的停止命令。新版启动器发现旧面板且无法确认写入目标互不重叠时，会提示先停，不会另开端口共写配置，也不会猜测进程号去停止它。普通程序占首选端口时，启动器会另选空闲端口并打印实际地址。旧标签页不会自动切换。
 
-默认首选端口为 `8787`；可用 `TROUPE_PANEL_PORT` 指定，Windows 也可传位置端口。`TROUPE_NODE`、`TROUPE_PANEL_LOG` 和 `TROUPE_OPEN` 分别指定 Node、日志和浏览器打开器；Windows 的自定义打开器须是可执行文件。只需后台启动时，用 `node src/panel-launcher.mjs --no-browser`；Windows 也支持 `DT_PANEL_NOBROWSER=1`。原有 `--design editorial|instrument|blueprint` 参数仍兼容。
+从新版安装副本运行 `panel/start.sh`（Linux/macOS/Bash）或 `panel/start.bat`（Windows）可使用后台模式。关闭一个标签页不会影响其他正在使用的标签页；最后一个标签页关闭后，默认约两分钟回收后台服务，正在保存的操作会先完成。需要立即退出时，用 `troupe panel stop`；用 `troupe panel status` 核对实例和端口。前台模式用 `Ctrl+C` 停止，不受页面租期影响。实例协调数据（运行记录与锁）位于用户主目录下的私有稳定根 `.zcode/dev-troupe/panel`；旧缓存目录只用于兼容发现 7.3.x 面板留下的回退端口。两者都不是可调的公共配置。
+
+默认首选端口为 `8787`；可用 `TROUPE_PANEL_PORT` 指定，Windows 也可传位置端口。`TROUPE_NODE`、`TROUPE_PANEL_LOG` 和 `TROUPE_OPEN` 分别指定 Node、日志和浏览器打开器；Windows 的自定义打开器须是可执行文件。只需后台启动时，用 `node src/panel-launcher.mjs --no-browser`；Windows 也支持 `DT_PANEL_NOBROWSER=1`。原有 `--design editorial|instrument|blueprint` 参数仍兼容。测试和自动化可用 `TROUPE_PANEL_LEASE_MS` 覆盖后台租期（毫秒）。
 
 ## 协作与开发验证
 

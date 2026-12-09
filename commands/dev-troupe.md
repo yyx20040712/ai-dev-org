@@ -13,7 +13,7 @@ $ARGUMENTS
 
 !`printf 'TROUPE_CLI=%s\nTROUPE_PANEL=%s\n' "${CLAUDE_PLUGIN_ROOT}/bin/troupe.mjs" "${CLAUDE_PLUGIN_ROOT}/src/panel-launcher.mjs"; node "${CLAUDE_PLUGIN_ROOT}/bin/troupe.mjs" doctor`
 
-后续把 `<TROUPE_CLI>` 和 `<TROUPE_PANEL>` 替换为上方实际打印的路径。`doctor` 只核对本地配置和代理档案，不证明远程可用。首次使用运行 `node "<TROUPE_CLI>" init`，按插件 README 配置槽位，再运行 `sync` 并新建会话。需要调整路由顺序或档位时，运行 `node "<TROUPE_PANEL>" --no-browser`，把打印的本地 URL 交给用户；不要代开浏览器。
+后续把 `<TROUPE_CLI>` 和 `<TROUPE_PANEL>` 替换为上方实际打印的路径。`doctor` 只核对本地配置和代理档案，不证明远程可用。首次使用运行 `node "<TROUPE_CLI>" init`，按插件 README 配置槽位，再运行 `sync` 并新建会话。需要调整路由顺序或档位时，从当前 ZCode 会话运行 `node "<TROUPE_PANEL>" --no-browser`，把打印的实际本地 URL 交给用户；不要代开浏览器。启动器报告能力来源缺失或旧实例共用写入目标时，转告原因和原有实例状态，不猜缓存路径、不强行再开。可用 `node "<TROUPE_CLI>" panel status` 查看实例。
 
 ## 理解任务与文档
 

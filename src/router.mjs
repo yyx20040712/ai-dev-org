@@ -11,7 +11,7 @@ function routeRoles(config) {
   return migrateRouteLevels(expandReviewerRoles(config.roles));
 }
 
-function routesFor(config, role, roleConfig, capabilities) {
+function routesFor(config, role, roleConfig, capabilities, options) {
   return (roleConfig.slots ?? []).map((slotId) => {
     const slot = config.slots[slotId];
     if (!slot) throw new Error(`角色 ${role} 引用了不存在的槽位 ${slotId}`);
@@ -21,17 +21,17 @@ function routesFor(config, role, roleConfig, capabilities) {
       agent: `ops-${role.replaceAll('_', '-')}-${slotId}`,
       label: slot.label || slotId,
       model: slot.model,
-      ...resolveRouteLevel(role, roleConfig, slotId, slot.model, capabilities),
+      ...resolveRouteLevel(role, roleConfig, slotId, slot.model, capabilities, options),
       multimodal: slot.multimodal === true,
       tools: [...ROLE_DEFS[role].tools],
     };
   });
 }
 
-export function routeRole(config, role, capabilities = loadCapabilities()) {
+export function routeRole(config, role, capabilities = loadCapabilities(), options = {}) {
   role = assertRole(role);
   const roleConfig = routeRoles(config)?.[role] ?? { slots: [] };
-  return routesFor(config, role, roleConfig, capabilities);
+  return routesFor(config, role, roleConfig, capabilities, options);
 }
 
 export function pickRole(config, role, capabilities) {
@@ -44,12 +44,12 @@ export function pickRole(config, role, capabilities) {
   return first;
 }
 
-export function inventory(config, capabilities = loadCapabilities()) {
+export function inventory(config, capabilities = loadCapabilities(), options = {}) {
   const roles = routeRoles(config);
   return ROLE_NAMES.map((role) => ({
     role,
     title: ROLE_DEFS[role].title,
     description: ROLE_DEFS[role].description,
-    routes: routesFor(config, role, roles?.[role] ?? { slots: [] }, capabilities),
+    routes: routesFor(config, role, roles?.[role] ?? { slots: [] }, capabilities, options),
   }));
 }

@@ -754,6 +754,128 @@ body { margin: 0; }
   let visualKey = '';
   let visualPreviewKey = '';
   let drag = null;
+  // Lifecycle contract: this page binds to one panel instance, renews its lease for
+  // that instance only, and stops modifying the config once the instance is replaced.
+  const tabId = typeof crypto?.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  const LEASE_MIN_MS = 250;
+  const LEASE_MAX_MS = 30000;
+  const WRITE_CONTROLS = '[data-action="sync"], [data-action="add"], [data-action="clear-level"], [data-route-level], [data-add-select], [data-drag-handle]';
+  let instance = null;
+  let leaseTimer = 0;
+  let instanceLost = false;
+  let capabilityBlocked = false;
+
+  const leaseDelay = (leaseMs) => clamp(leaseMs / 3, LEASE_MIN_MS, LEASE_MAX_MS);
+  const writesBlocked = () => instanceLost || capabilityBlocked;
+  const writeBody = (body = {}) => ({ instanceId: instance?.id, revision: instance?.revision, ...body });
+
+  function stopLease() {
+    if (leaseTimer) clearTimeout(leaseTimer);
+    leaseTimer = 0;
+  }
+
+  function scheduleLease() {
+    stopLease();
+    if (!instance?.leaseMs || instanceLost) return;
+    leaseTimer = setTimeout(() => {
+      leaseTimer = 0;
+      void renewLease();
+    }, leaseDelay(instance.leaseMs));
+  }
+
+  async function renewLease() {
+    if (!instance?.leaseMs || instanceLost) return;
+    try {
+      await api('/api/lease', { instanceId: instance.id, tabId });
+    } catch (error) {
+      // Silent housekeeping: only an actual instance replacement changes the UI.
+      await recoverFromFailure(error, { probeOnly: true });
+    }
+    scheduleLease();
+  }
+
+  function startLease() {
+    stopLease();
+    if (!instance?.leaseMs || instanceLost) return;
+    void renewLease();
+  }
+
+  function applyWriteGate() {
+    const blocked = writesBlocked();
+    for (const control of root.querySelectorAll('button, select')) {
+      if (!control.matches(WRITE_CONTROLS)) continue;
+      if (blocked) {
+        if (!control.disabled) control.dataset.writeGate = 'true';
+        control.disabled = true;
+      } else if (control.dataset.writeGate === 'true') {
+        delete control.dataset.writeGate;
+        control.disabled = false;
+      }
+    }
+  }
+
+  function loseInstance() {
+    if (instanceLost) return;
+    instanceLost = true;
+    stopLease();
+    root.dataset.instanceLost = 'true';
+    applyWriteGate();
+    if (!busy) announce('面板实例已更换，为避免误写已禁止修改；请重新打开面板页面。', true);
+  }
+
+  // Explicit server verdicts first: a stopping/replaced panel locks immediately,
+  // an unavailable capability blocks capability-dependent writes without touching
+  // the instance. Everything else is resolved by probing the current state: a
+  // replaced instance locks the panel, the same instance keeps it editable and
+  // hands us its current revision so a retry can succeed, and an unreachable
+  // server counts as an ordinary network failure of the same instance.
+  async function recoverFromFailure(error, { probeOnly = false } = {}) {
+    if (instanceLost) return false;
+    if (error?.code === 'PANEL_STOPPING' || error?.code === 'PANEL_INSTANCE_CHANGED') {
+      loseInstance();
+      return true;
+    }
+    if (error?.code === 'CAPABILITY_UNAVAILABLE') {
+      capabilityBlocked = true;
+      root.dataset.capability = 'unavailable';
+      applyWriteGate();
+      return false;
+    }
+    if (!instance) return false;
+    let probe;
+    try {
+      probe = await api('/api/state');
+    } catch {
+      return false;
+    }
+    if (probe.instanceId !== instance.id || typeof probe.revision !== 'string') {
+      loseInstance();
+      return true;
+    }
+    // A background probe must not advance the revision of an unchanged view.
+    if (!probeOnly) {
+      try { adoptState(probe); } catch { /* keep the last rendered state */ }
+    }
+    return false;
+  }
+
+  function adoptState(data) {
+    state = validateState(data);
+    if (typeof data.instanceId !== 'string' || !data.instanceId || typeof data.revision !== 'string'
+      || (instance && instance.id !== data.instanceId)) {
+      loseInstance();
+    } else {
+      instance = {
+        id: data.instanceId,
+        revision: data.revision,
+        leaseMs: typeof data.leaseMs === 'number' && data.leaseMs > 0 ? data.leaseMs : null,
+      };
+    }
+    capabilityBlocked = state.capability?.status === 'unavailable';
+    if (state.capability && typeof state.capability.status === 'string') root.dataset.capability = state.capability.status;
+    else delete root.dataset.capability;
+    return state;
+  }
 
   async function api(path, body) {
     const response = await fetch(path, body === undefined ? undefined : {
@@ -762,7 +884,12 @@ body { margin: 0; }
       body: JSON.stringify(body)
     });
     const data = await response.json().catch(() => null);
-    if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}`);
+    if (!response.ok) {
+      const error = new Error(data?.error || `HTTP ${response.status}`);
+      error.status = response.status;
+      error.code = data?.code;
+      throw error;
+    }
     if (!data) throw new Error('后端返回了无效 JSON');
     return data;
   }
@@ -796,7 +923,7 @@ body { margin: 0; }
         && role.routes.every((route) => typeof route.slot === 'string' && typeof route.agent === 'string' && typeof route.model === 'string'
           && (route.level === null || typeof route.level === 'string')
           && (route.levels === null || (Array.isArray(route.levels) && route.levels.every((level) => typeof level === 'string')))
-          && ['explicit', 'unverified', 'default', 'unset'].includes(route.levelStatus))))
+          && ['explicit', 'unverified', 'default', 'unset', 'conflict'].includes(route.levelStatus))))
       && candidate.slots.every((slot) => typeof slot.id === 'string' && typeof slot.model === 'string');
     if (!valid) throw new Error('后端返回了不完整的面板状态');
     return candidate;
@@ -1093,12 +1220,26 @@ body { margin: 0; }
     q('[data-action="help"]').setAttribute('aria-expanded', String(open));
   }
 
+  function clearLevelButton(role, slot) {
+    return `<button type="button" data-action="clear-level" data-role="${esc(role.role)}" data-slot="${esc(slot)}" aria-label="清除 ${esc(role.title)} ${esc(slot)} 的失效档位">清除失效档位</button>`;
+  }
+
   function renderRouteLevel(role, route) {
-    const levels = route.levels ?? (route.level === null ? [] : [route.level]);
-    if (!levels.length) return '';
-    const options = levels.map((level) => `<option value="${esc(level)}" ${route.level === level ? 'selected' : ''}>${esc(level)}</option>`).join('');
-    const status = route.levels === null ? '未核实' : route.level === null ? '未选择' : '';
-    return `<div class="dt-route-level"><select data-route-level="${esc(route.slot)}" data-role="${esc(role.role)}" aria-label="${esc(role.title)} ${esc(route.slot)} 路由思考档位">${options}</select>${status ? `<span data-level-status="${esc(route.levelStatus)}">${status}</span>` : ''}</div>`;
+    // A conflict keeps the requested level visible (it is what the file asks for) and
+    // offers the supported alternatives, but never silently picks one instead.
+    const conflict = route.levelStatus === 'conflict' && typeof route.requestedLevel === 'string' && route.requestedLevel;
+    const levels = conflict
+      ? (Array.isArray(route.levels) ? route.levels.filter((level) => typeof level === 'string' && level !== route.requestedLevel) : [])
+      : route.levels ?? (route.level === null ? [] : [route.level]);
+    if (!conflict && !levels.length) return '';
+    const options = [
+      ...(conflict ? [`<option value="${esc(route.requestedLevel)}" selected disabled>${esc(route.requestedLevel)}（不支持）</option>`] : []),
+      ...levels.map((level) => `<option value="${esc(level)}" ${!conflict && route.level === level ? 'selected' : ''}>${esc(level)}</option>`)
+    ].join('');
+    const status = conflict ? `不支持 ${route.requestedLevel}` : route.levels === null ? '未核实' : route.level === null ? '未选择' : '';
+    // Without capability data the offered levels are unknown, so the picker is read-only.
+    const readOnly = !conflict && route.levels === null ? ' disabled' : '';
+    return `<div class="dt-route-level"><select data-route-level="${esc(route.slot)}" data-role="${esc(role.role)}" aria-label="${esc(role.title)} ${esc(route.slot)} 路由思考档位"${readOnly}>${options}</select>${status ? `<span data-level-status="${esc(route.levelStatus)}">${esc(status)}</span>` : ''}${conflict ? clearLevelButton(role, route.slot) : ''}</div>`;
   }
 
   function renderRoutes(role) {
@@ -1127,11 +1268,12 @@ body { margin: 0; }
         <p class="dt-role-description">${esc(role.description)}</p>
         <div class="dt-route-summary"><h3>首选与回退顺序</h3></div>
         ${renderRoutes(role)}
+        ${(role.inactiveLevelConflicts ?? []).map(({ slot, requestedLevel }) => `<div class="dt-route-level"><span>未启用槽位 ${esc(slot)} 不支持 ${esc(requestedLevel)}</span>${clearLevelButton(role, slot)}</div>`).join('')}
         <div class="dt-add-form"><label for="dt-add-${esc(role.role)}">添加模型槽位${role.role === 'vision' ? '，仅列出多模态候选' : ''}</label><select id="dt-add-${esc(role.role)}" data-add-select="${esc(role.role)}" ${available.length ? '' : 'disabled'}>${options}</select><button type="button" data-action="add" data-role="${esc(role.role)}" ${available.length ? '' : 'disabled'}>添加槽位</button></div>
         <div class="dt-delete-zone" data-delete-zone hidden>松开以移除当前模型，不会删除全局槽位</div>
       </section>`;
     for (const route of role.routes) {
-      if (route.level !== null) continue;
+      if (route.level !== null || route.levelStatus === 'conflict') continue;
       const select = q(`[data-route-level="${css(route.slot)}"]`);
       if (select) select.selectedIndex = -1;
     }
@@ -1152,6 +1294,7 @@ body { margin: 0; }
     const stop = stops[activeIndex];
     if (stop.id === 'slots') renderSlots();
     else renderRole(getRole(stop.id));
+    applyWriteGate();
   }
 
   function render() {
@@ -1164,16 +1307,24 @@ body { margin: 0; }
 
   async function load() {
     announce('正在读取配置…');
-    state = validateState(await api('/api/state'));
+    adoptState(await api('/api/state'));
     render();
     root.dataset.ready = 'true';
-    announce(`已加载 ${state.slots.length} 个模型槽位，共 ${routeTotal()} 条路由。`);
+    startLease();
+    if (instanceLost) {
+      announce('面板实例已更换，为避免误写已禁止修改；请重新打开面板页面。', true);
+      return;
+    }
+    const capability = state.capability;
+    const unavailable = capability?.status === 'unavailable';
+    const note = unavailable ? `模型档位能力不可用：${capability.message || capability.reason || '原因未知'}。` : '';
+    announce(`已加载 ${state.slots.length} 个模型槽位，共 ${routeTotal()} 条路由。${note}`, unavailable);
   }
 
   async function saveRole(role, slots) {
     announce(`正在保存${role.title}的模型顺序…`);
-    const result = await api('/api/order', { role: role.role, slots });
-    state = validateState(result.state);
+    const result = await api('/api/edit/order', writeBody({ role: role.role, slots }));
+    adoptState(result.state);
     render();
     announce(`${role.title}的模型顺序已保存。请重新生成代理。`);
   }
@@ -1181,9 +1332,10 @@ body { margin: 0; }
   async function sync() {
     if (!state) throw new Error('请先成功读取本地配置');
     announce('正在生成代理…');
-    const { result } = await api('/api/sync', {});
+    const data = await api('/api/edit/sync', writeBody());
+    if (data.state) adoptState(data.state);
     render();
-    announce(`已生成 ${result.generated} 份代理；写入 ${result.written.length}，移除 ${result.removed.length}。请新建会话。`);
+    announce(`已生成 ${data.result.generated} 份代理；写入 ${data.result.written.length}，移除 ${data.result.removed.length}。请新建会话。`);
   }
 
   function setBusy(value) {
@@ -1200,15 +1352,18 @@ body { margin: 0; }
         delete control.dataset.panelBusyDisabled;
       }
     }
+    if (!value) applyWriteGate();
   }
 
   async function perform(operation, focusSelector, fallbackSelector) {
     if (busy) return;
     setBusy(true);
+    let lost = false;
     try {
       await operation();
     } catch (error) {
-      announce(`操作失败：${error.message}`, true);
+      lost = await recoverFromFailure(error);
+      announce(`操作失败：${error.message}${lost ? '；面板实例已更换，已禁止修改，请重新打开面板页面。' : ''}`, true);
       if (state) {
         try { render(); } catch (recoveryError) {
           console.error('面板恢复渲染失败', recoveryError);
@@ -1258,6 +1413,17 @@ body { margin: 0; }
       void perform(load, '[data-action="refresh"]');
       return;
     }
+    if (writesBlocked() && (action === 'sync' || action === 'add' || action === 'clear-level')) return;
+    if (action === 'clear-level') {
+      const { role, slot } = button.dataset;
+      void perform(async () => {
+        const result = await api('/api/edit/level', writeBody({ role, slot, level: null }));
+        adoptState(result.state);
+        render();
+        announce(`已清除 ${slot} 的失效档位。请重新生成代理。`);
+      }, `[data-route-level="${css(slot)}"]`, `[data-stop-select="${css(role)}"]`);
+      return;
+    }
     if (action === 'sync') {
       void perform(sync, '[data-action="sync"]');
       return;
@@ -1279,7 +1445,7 @@ body { margin: 0; }
       return;
     }
     const handle = event.target.closest('[data-drag-handle]');
-    if (!handle || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || busy || !state) return;
+    if (!handle || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || busy || writesBlocked() || !state) return;
     const role = getRole(handle.dataset.role);
     const slotId = handle.dataset.slot;
     if (!role) return;
@@ -1302,7 +1468,7 @@ body { margin: 0; }
 
   root.addEventListener('change', (event) => {
     const select = event.target.closest('select[data-route-level]');
-    if (!select || !root.contains(select) || busy || !state || !select.value) return;
+    if (!select || !root.contains(select) || busy || writesBlocked() || !state || !select.value) return;
     const role = getRole(select.dataset.role);
     if (!role) return;
     const slot = select.dataset.routeLevel;
@@ -1310,8 +1476,8 @@ body { margin: 0; }
     const setting = `${role.title} ${slot} 的档位`;
     void perform(async () => {
       announce(`正在保存${setting}…`);
-      const result = await api('/api/level', { role: role.role, slot, level });
-      state = validateState(result.state);
+      const result = await api('/api/edit/level', writeBody({ role: role.role, slot, level }));
+      adoptState(result.state);
       render();
       announce(`${setting}已设为 ${level}。请重新生成代理。`);
     }, `[data-route-level="${css(slot)}"]`, `[data-stop-select="${role.role}"]`);
@@ -1319,7 +1485,7 @@ body { margin: 0; }
 
   root.addEventListener('dragstart', (event) => {
     const handle = event.target.closest('[data-drag-handle]');
-    if (!handle || busy || !state || !event.dataTransfer) {
+    if (!handle || busy || writesBlocked() || !state || !event.dataTransfer) {
       event.preventDefault();
       return;
     }
@@ -1450,6 +1616,11 @@ body { margin: 0; }
       stopPlayback();
       setTimelinePosition(roleSegments[activeIndex].end);
     }
+  });
+
+  // Becoming visible again is a cheap extra chance to renew before the lease lapses.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && instance?.leaseMs && !instanceLost) void renewLease();
   });
 
   try {
