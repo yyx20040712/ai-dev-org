@@ -20,8 +20,8 @@ const HELP = `DevTroupe 开发剧团 · 主控做导演，六岗按需上场
   workflow show <id>          查看一个工作流模板
   workflow plan <id>          dry-run 展开批次计划，不写文件
   panel [--port <端口>]        前台启动本机配置面板，不自动打开浏览器
-  panel status                查看本机后台面板状态
-  panel stop [--instance <ID>] 停止已登记的后台面板
+  panel status                查看本机已登记面板实例状态
+  panel stop [--instance <ID>] 停止已登记的面板实例
 
 通用参数：
   --config <文件>              指定用户配置（或设置 TROUPE_CONFIG）
@@ -266,8 +266,8 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
         if (options.json) write(JSON.stringify(result, null, 2));
         else {
           for (const { port, instanceId } of result.stopped) write(`面板已停止：127.0.0.1:${port} · ${instanceId}`);
-          for (const { url } of result.foreign) write(`${url} 不是已登记后台面板，请按原启动方式停止`);
-          if (!result.stopped.length && !result.foreign.length) write('没有可停止的后台面板');
+          for (const { url } of result.foreign) write(`${url} 不是已登记面板，请按原启动方式停止`);
+          if (!result.stopped.length && !result.foreign.length) write('没有可停止的已登记面板');
         }
         return 0;
       }

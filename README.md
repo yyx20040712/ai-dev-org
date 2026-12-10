@@ -7,7 +7,7 @@ DevTroupe 为 ZCode 生成按角色和模型绑定的子智能体。用 `/dev-tr
 需要 ZCode 和 Node.js 20+，无第三方运行依赖。
 
 1. 在 **插件市场 → 添加 → 添加插件市场** 添加 GitHub 分发仓（市场名 `dev-troupe`），或选择开发仓的 `plugins/` 目录（市场名 `dev-troupe-workspace`）。
-2. 在 **个人 → 对应市场** 安装 **DevTroupe 开发剧团**。已安装时，先刷新同一个市场源，再点**更新**；可在 **设置 → 插件** 管理。源码、市场缓存和已安装副本不是同一目录。
+2. 在 **个人 → 对应市场** 安装 **DevTroupe 开发剧团**。**已安装且正在更新时，必须先关停面板再点更新**：让用户在已打开的面板页面点「关闭」，或运行 `troupe panel status` 查看实例后用 `troupe panel stop` 停止（多个相关实例先查归属，逐个明确选择；已受理但无法确认退出时先核实，不要带着运行中的旧副本更新）。之后再刷新同一个市场源，点**更新**；可在 **设置 → 插件** 管理。源码、市场缓存和已安装副本不是同一目录。更新完成后按新启动器实际返回的 URL 重新进入面板，不热替换旧页面。
 3. 新建任务，输入 `/dev-troupe` 和目标。命令会打印安装副本的 CLI 绝对路径，并运行本地 `doctor`。首次使用无路由是预期状态。
 
 以下示例在插件根目录运行；其他目录请用命令打印的 CLI 绝对路径代替 `bin/troupe.mjs`。
@@ -75,18 +75,31 @@ node bin/troupe.mjs doctor
 | `list` / `route ROLE` / `pick ROLE` | 查看六岗 / 列出该岗完整顺序和档位 / 只取首选代理名。`pick` 不探活。 |
 | `sync` | 在 `~/.zcode/agents/` 生成 `ops-<role>-<slot>.md`，更新 `.dev-troupe.json` 清单。覆盖或移除前备份，只清理清单登记的过期受管档案。 |
 | `panel [--port PORT]` | 在 `127.0.0.1` 前台启动面板，默认端口 8787，不自动开浏览器；按 `Ctrl+C` 停止。 |
-| `panel status` / `panel stop [--instance ID]` | 查看实际地址、版本和实例，或停止已登记的后台面板。 |
+| `panel status` / `panel stop [--instance ID]` | 查看实际地址、版本和实例，或停止已登记面板实例；多个相关实例先查归属再逐个明确选择。 |
 | `workflow list` / `workflow show ID` / `workflow plan ID` | 列出、查看或展开 `quick-fix`、`feature`、`visual-change`。`plan` 仅输出计划，不执行、不写文件。 |
 
 `--json` 输出机器可读结果；`--project DIR` 选择项目目录，`--agents-dir DIR` 隔离生成与检查，`--backup-dir DIR` 指定覆盖备份。默认档案备份在 `~/.zcode/archive/`。`--help` 列出完整参数。
 
 面板中选择岗位，拖动手柄调整路由，拖入底部删除区移除；键盘可用方向键排序、Delete 移除。修改顺序或档位后点**重新生成代理**，再新建会话。界面不运行模型、不展示工作流进度。由 agent 启动时使用后台进程并返回 URL。
 
-升级前先停止旧版后台面板；它不识别新版的停止命令。新版启动器发现旧面板且无法确认写入目标互不重叠时，会提示先停，不会另开端口共写配置，也不会猜测进程号去停止它。普通程序占首选端口时，启动器会另选空闲端口并打印实际地址。旧标签页不会自动切换。
+升级前先停止旧版面板：7.3.x 未登记面板不识别新版停止命令，请按其原启动方式手动停止；7.4.0 起的已登记面板可用 `troupe panel stop`（7.5.0 起也可在已绑定页面点「关闭」）。新版启动器发现旧面板且无法确认写入目标互不重叠时，会提示先停，不会另开端口共写配置，也不会猜测进程号去停止它。普通程序占首选端口时，启动器会另选空闲端口并打印实际地址。旧标签页不会自动切换；7.4.0 的旧页面没有「关闭」按钮，用 `troupe panel stop` 或前台 `Ctrl+C` 停止。
 
-从新版安装副本运行 `panel/start.sh`（Linux/macOS/Bash）或 `panel/start.bat`（Windows）可使用后台模式。关闭一个标签页不会影响其他正在使用的标签页；最后一个标签页关闭后，默认约两分钟回收后台服务，正在保存的操作会先完成。需要立即退出时，用 `troupe panel stop`；用 `troupe panel status` 核对实例和端口。前台模式用 `Ctrl+C` 停止，不受页面租期影响。实例协调数据（运行记录与锁）位于用户主目录下的私有稳定根 `.zcode/dev-troupe/panel`；旧缓存目录只用于兼容发现 7.3.x 面板留下的回退端口。两者都不是可调的公共配置。
+**面板生命周期（7.5.0 起）**：「开启」「关闭」由页面直接控制服务，不再是自动回收。点「关闭」停止本面板实例，**影响它的所有标签页**；关闭不删除配置或已生成代理。「开启」不是冷启动：它只核对原实例，确认仍是同一实例才整页重新进入；服务已停、已换实例或身份不明时，页面保留只读指引，请从 ZCode 打开面板，或在终端运行 `troupe panel`，按实际返回的 URL 重进。网页无法冷启动进程——服务停了以后，保留在标签页里的旧画面不是运行证明。
 
-默认首选端口为 `8787`；可用 `TROUPE_PANEL_PORT` 指定，Windows 也可传位置端口。`TROUPE_NODE`、`TROUPE_PANEL_LOG` 和 `TROUPE_OPEN` 分别指定 Node、日志和浏览器打开器；Windows 的自定义打开器须是可执行文件。只需后台启动时，用 `node src/panel-launcher.mjs --no-browser`；Windows 也支持 `DT_PANEL_NOBROWSER=1`。原有 `--design editorial|instrument|blueprint` 参数仍兼容。测试和自动化可用 `TROUPE_PANEL_LEASE_MS` 覆盖后台租期（毫秒）。
+**零标签页也常驻**：关闭全部标签页、甚至从未打开页面，服务都继续运行；没有页面续期或心跳的概念。需要退出时用页面「关闭」或 `troupe panel stop [--instance ID]`；用 `troupe panel status` 核对实例和端口。停止请求被受理只表示开始排空已接收的写入，不等于进程已退出；页面无法确认退出时会给出来原 ID 与 `panel status` 指引。前台模式除页面「关闭」外也可 `Ctrl+C` 停止。实例协调数据（运行记录与锁）位于用户主目录下的私有稳定根 `.zcode/dev-troupe/panel`；旧缓存目录只用于兼容发现 7.3.x 面板留下的回退端口。两者都不是可调的公共配置。
+
+| 环境变量 | 作用 |
+| --- | --- |
+| `TROUPE_PANEL_PORT` | 默认首选端口（默认 `8787`；端口被普通程序占用时自动改用空闲端口）。Windows 也可传位置端口。 |
+| `TROUPE_NODE` | 指定启动器使用的 Node。 |
+| `TROUPE_PANEL_LOG` | 后台模式日志文件。 |
+| `TROUPE_OPEN` | 浏览器打开器；Windows 的自定义打开器须是可执行文件。 |
+| `--design editorial\|instrument\|blueprint` | 面板风格，参数或 `TROUPE_PANEL_DESIGN`，仍兼容。 |
+| `DT_PANEL_NOBROWSER=1` 或 `--no-browser` | 只启动不开浏览器；`node src/panel-launcher.mjs --no-browser` 即纯后台。 |
+
+`TROUPE_PANEL_LEASE_MS` 已退役：不再有租期回收，任何取值（含旧无效值）都被忽略，无替代参数。
+
+**随包图标**：面板分发自带 `panel/icon.png`（ZCode 同款图标），页面标签页即用它作 favicon；该 PNG 也可作为图标源文件。Linux 桌面项可直接用图标主题名 `zcode`，或指向该 PNG 文件。Windows 快捷方式的「更改图标」不支持直接选 PNG（Shell 需要 .ico），如需 Windows 桌面快捷方式，请先自行将 PNG 转换为 .ico 后再指定（是否随包提供 .ico 后续另行评估）。
 
 ## 协作与开发验证
 

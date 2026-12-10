@@ -15,7 +15,6 @@ import {
 
 const modulePath = fileURLToPath(import.meta.url);
 const isWindows = process.platform === 'win32';
-const DEFAULT_LEASE_MS = 120_000;
 const TARGET_LABEL = { config: '份配置文件', agents: '个代理目录', 'config+agents': '份配置文件和代理目录' };
 // Every start and stop of one user's panels runs under this lock, so concurrent
 // launchers (port 0 included) decide on the same picture. A launch is bounded well
@@ -69,15 +68,6 @@ function getOpener(env) {
     if (file) return { file, args: isWindows && !configured ? ['url.dll,FileProtocolHandler'] : [] };
   }
   throw new Error(`DevTroupe 面板启动器找不到浏览器打开器：${commands.join(' 或 ')}`);
-}
-
-function leaseMs(env) {
-  const raw = env.TROUPE_PANEL_LEASE_MS;
-  if (raw === undefined) return DEFAULT_LEASE_MS;
-  if (!/^\d+$/.test(raw) || Number(raw) < 1000 || Number(raw) > 3_600_000) {
-    throw new Error('TROUPE_PANEL_LEASE_MS 必须是 1000 到 3600000 之间的毫秒数');
-  }
-  return Number(raw);
 }
 
 function preferredPort(env) {
@@ -165,7 +155,7 @@ function conflictError(sharing, live) {
   const lines = sharing.map(({ panel, shared }) => {
     const target = `同一${TARGET_LABEL[shared]}：${baseUrl(panel.port)}（版本 ${panel.identity.version}）`;
     if (registered.has(panel.port)) {
-      return `已有后台面板实例正在使用${target}。同一配置或代理目录同时只允许一个面板写入；请先运行 troupe panel stop 停止它，再重新启动。`;
+      return `已有已登记的面板实例正在使用${target}。同一配置或代理目录同时只允许一个面板写入；请先运行 troupe panel stop 停止它，再重新启动。`;
     }
     return `已有${panel.legacy ? '旧版面板' : '未登记的面板'}正在使用${target}。同一配置或代理目录同时只允许一个面板写入；`
       + '本版不会与其并行运行，也不会停止不在实例记录中的进程，请先手动停止它，再重新启动。';
@@ -179,7 +169,7 @@ function assertAnswering(unverified, local) {
   const silent = unverified.map(({ record }) => record)
     .filter((record) => record.configKey === local.targets.config || record.agentsKey === local.targets.agents);
   if (!silent.length) return;
-  throw Object.assign(new Error(`DevTroupe 面板未启动：已登记的后台面板实例没有应答（${silent.map((record) => baseUrl(record.port)).join('、')}），`
+  throw Object.assign(new Error(`DevTroupe 面板未启动：已登记的面板实例没有应答（${silent.map((record) => baseUrl(record.port)).join('、')}），`
     + '无法确认它是否仍在使用当前的配置或代理目录。请稍后重试，或用 troupe panel status 核对；'
     + '它只监听本机回环地址，端口释放后记录会自动清理。'), { code: 'PANEL_UNANSWERED' });
 }
@@ -237,8 +227,8 @@ async function startReady(port, options, expected, log) {
   throw new Error(`面板未通过就绪检查：${baseUrl(actual)}；请检查日志：${log}`);
 }
 
-async function startInstance({ port, source, local, context, log, env }) {
-  const managed = { instanceId: randomBytes(16).toString('hex'), token: randomBytes(32).toString('hex'), leaseMs: leaseMs(env) };
+async function startInstance({ port, source, local, context, log }) {
+  const managed = { instanceId: randomBytes(16).toString('hex'), token: randomBytes(32).toString('hex') };
   const options = { expected: context.expected, source, configPath: local.configPath, agentsDir: local.agentsDir, managed };
   try {
     // The bind itself decides whether the requested port is free; no pre-probe runs
@@ -276,7 +266,7 @@ async function launch({ port, log, env = process.env }) {
     }
     assertAnswering(unverified, local);
     if (sharing.length) throw conflictError(sharing, live);
-    return startInstance({ port, source, local, context, log, env });
+    return startInstance({ port, source, local, context, log });
   }, LAUNCH_LOCK);
 }
 
@@ -300,7 +290,7 @@ async function serve(port) {
   const { expected, source, configPath, agentsDir, managed } = options ?? {};
   if (typeof expected?.version !== 'string' || typeof source?.kind !== 'string' || typeof configPath !== 'string'
     || typeof agentsDir !== 'string' || !/^[a-f0-9]{32}$/.test(managed?.instanceId ?? '')
-    || typeof managed.token !== 'string' || !Number.isInteger(managed.leaseMs)) {
+    || typeof managed.token !== 'string') {
     throw new Error('面板服务收到的启动参数无效');
   }
   const reply = (message) => {
@@ -312,7 +302,7 @@ async function serve(port) {
   const record = {
     instanceId: managed.instanceId, token: managed.token, port: 0, startedAt: new Date().toISOString(),
     version: expected.version, build: expected.build, profile: expected.profile, scope: expected.scope,
-    configKey: targets.config, agentsKey: targets.agents, leaseMs: managed.leaseMs,
+    configKey: targets.config, agentsKey: targets.agents,
   };
   let server;
   const stop = () => server.stopPanel();
@@ -334,7 +324,7 @@ async function serve(port) {
     return;
   }
   const release = () => removeInstanceRecord(record.instanceId);
-  // However the service ends (stop request, expired lease, signal), its record goes with it.
+  // However the service ends (stop request, signal, normal exit), its record goes with it.
   process.once('exit', release);
   server.once('close', () => {
     release();
@@ -423,14 +413,14 @@ export async function panelStop({ configPath, agentsDir, instanceId } = {}) {
       ? record.instanceId === instanceId
       : sharedTarget(panel, local) || record.configKey === local.targets.config || record.agentsKey === local.targets.agents);
     if (instanceId === undefined && selected.length > 1) {
-      throw new Error(`有 ${selected.length} 个后台面板实例共用当前的配置或代理目录，请用 --instance 指定要停止的实例：`
+      throw new Error(`有 ${selected.length} 个已登记面板实例共用当前的配置或代理目录，请用 --instance 指定要停止的实例：`
         + selected.map(({ record }) => record.instanceId).join('、'));
     }
     const stopped = [];
     for (const { record, panel } of selected) {
       const reply = await postJson(record.port, '/api/stop', { instanceId: record.instanceId, token: record.token });
       if (reply?.status !== 200) {
-        throw Object.assign(new Error(`后台面板 ${baseUrl(panel.port)} 拒绝停止（HTTP ${reply?.status ?? '无应答'}）。`
+        throw Object.assign(new Error(`已登记面板 ${baseUrl(panel.port)} 拒绝停止（HTTP ${reply?.status ?? '无应答'}）。`
           + '本版不会按端口或进程号猜测停止，请用 troupe panel status 核对。'), { code: 'PANEL_STOP_REFUSED' });
       }
       const deadline = Date.now() + 10000;
@@ -478,7 +468,7 @@ export async function startForegroundPanel({ port = DEFAULT_PANEL_PORT, configPa
     const source = capabilitySource();
     const options = { configPath: local.configPath, agentsDir: local.agentsDir, source, capabilities };
     const expectedIdentity = panelLaunchIdentity(options);
-    const managed = { instanceId: randomBytes(16).toString('hex'), token: randomBytes(32).toString('hex'), leaseMs: null };
+    const managed = { instanceId: randomBytes(16).toString('hex'), token: randomBytes(32).toString('hex') };
     const server = await startPanel({ ...options, port, managed, expectedIdentity });
     const stop = () => server.stopPanel();
     const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];

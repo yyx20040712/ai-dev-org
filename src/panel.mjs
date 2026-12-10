@@ -12,6 +12,8 @@ import { panelTargets, withTargetLocks } from './panel-runtime.mjs';
 
 const PLUGIN_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const PANEL_HTML = path.join(PLUGIN_ROOT, 'panel', 'index.html');
+const PANEL_CLIENT = path.join(PLUGIN_ROOT, 'panel', 'panel-client.mjs');
+const PANEL_ICON = path.join(PLUGIN_ROOT, 'panel', 'icon.png');
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 
 function readPanelBuild() {
@@ -29,9 +31,14 @@ function readPanelBuild() {
 const panelBuild = readPanelBuild();
 
 function capturePanel({ configPath, agentsDir = defaultAgentsDir(), source = capabilitySource(), capabilities: injected } = {}) {
+  // The page, its client module and the icon are captured together as fixed bytes:
+  // the build identity covers all of them, so an already running process keeps
+  // serving its own snapshot and never mixes old HTML with new JS or a new icon.
   const html = fs.readFileSync(PANEL_HTML);
+  const clientBytes = fs.readFileSync(PANEL_CLIENT);
+  const iconBytes = fs.readFileSync(PANEL_ICON);
   const defaults = readDefaultConfig();
-  const build = digest(JSON.stringify([panelBuild.hashes, digest(html), defaults]));
+  const build = digest(JSON.stringify([panelBuild.hashes, digest(html), digest(clientBytes), digest(iconBytes), defaults]));
   const configOptions = { configPath: path.resolve(userConfigPath(configPath)), includeProject: false, defaults };
   const target = path.resolve(agentsDir);
   const targets = panelTargets({ configPath: configOptions.configPath, agentsDir: target });
@@ -47,7 +54,7 @@ function capturePanel({ configPath, agentsDir = defaultAgentsDir(), source = cap
   const initial = snapshot();
   // Structural errors must not be mistaken for an occupied port.
   panelState(configOptions, initial.capabilities);
-  return { html, configOptions, agentsDir: target, snapshot, identity, targets, initial, launchIdentity: identity(initial) };
+  return { html, clientBytes, iconBytes, configOptions, agentsDir: target, snapshot, identity, targets, initial, launchIdentity: identity(initial) };
 }
 
 export function panelLaunchIdentity(options) {
@@ -122,48 +129,38 @@ function panelError(status, code, message) {
 }
 
 export function createPanelServer({ expectedIdentity, managed, ...options } = {}) {
-  const { html, configOptions, agentsDir, snapshot, identity, targets, initial, launchIdentity } = capturePanel(options);
+  const { html, clientBytes, iconBytes, configOptions, agentsDir, snapshot, identity, targets, initial, launchIdentity } = capturePanel(options);
   if (expectedIdentity && !samePanelIdentity(launchIdentity, expectedIdentity)) {
     throw new Error('面板启动期间构建或本机配置作用域已变更，请重试');
   }
   if (initial.status !== 'ready') throw panelError(503, 'CAPABILITY_UNAVAILABLE', capabilityMessage(initial));
   const instanceId = managed?.instanceId ?? randomUUID();
-  const leaseMs = managed?.leaseMs ?? null;
   const readState = ({ capabilities, ...capability }) => {
     const state = panelState(configOptions, capabilities);
-    return { ...state, instanceId, leaseMs,
+    return { ...state, instanceId,
       revision: digest(JSON.stringify([instanceId, capability.revision, state])),
       capability: { ...capability, message: capability.status === 'ready' ? null : capabilityMessage(capability) },
     };
   };
   let writes = Promise.resolve();
   let stopping = false;
-  let timer;
-  let startupUntil;
-  const leases = new Map();
   function shutdown() {
     if (stopping) return;
     stopping = true;
-    clearTimeout(timer);
     void writes.then(() => {
       server.close();
       server.closeIdleConnections?.();
+      // The connection that carried this very stop request only becomes idle once its
+      // response has flushed, so sweep the idle ones once more shortly afterwards.
+      // Active requests keep draining; the unref'd force below is the last resort.
+      const sweep = setTimeout(() => server.closeIdleConnections?.(), 250);
       const force = setTimeout(() => server.closeAllConnections?.(), 5_000);
       force.unref();
-      server.once('close', () => clearTimeout(force));
+      server.once('close', () => {
+        clearTimeout(sweep);
+        clearTimeout(force);
+      });
     });
-  }
-  function scheduleLeaseExpiry() {
-    clearTimeout(timer);
-    const now = Date.now();
-    for (const [tab, expiry] of leases) if (expiry <= now) leases.delete(tab);
-    let lastExpiry = startupUntil;
-    for (const expiry of leases.values()) lastExpiry = Math.max(lastExpiry, expiry);
-    if (now >= lastExpiry) shutdown();
-    else {
-      timer = setTimeout(scheduleLeaseExpiry, lastExpiry - now);
-      timer.unref();
-    }
   }
 
   const checkInstance = (body) => {
@@ -213,11 +210,41 @@ export function createPanelServer({ expectedIdentity, managed, ...options } = {}
         response.end(html);
         return;
       }
+      // Fixed-byte static assets match the raw request path exactly (query stripped,
+      // no URL normalization): dot segments and percent-encoding must not collapse a
+      // different URL onto the asset, and path-joined strings differ per platform.
+      // They serve the captured bytes and stay cache-free so a replaced instance never
+      // ships stale assets; every other route keeps its pathname semantics.
+      const rawPath = request.url.split('?')[0];
+      if (request.method === 'GET' && rawPath === '/panel-client.mjs') {
+        response.writeHead(200, {
+          'Content-Type': 'text/javascript; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        response.end(clientBytes);
+        return;
+      }
+      if (request.method === 'GET' && rawPath === '/icon.png') {
+        response.writeHead(200, {
+          'Content-Type': 'image/png',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        response.end(iconBytes);
+        return;
+      }
       if (request.method === 'GET' && url.pathname === '/api/identity') {
         json(response, 200, { ...identity(snapshot()), instanceId });
         return;
       }
       if (request.method === 'GET' && url.pathname === '/api/state') {
+        // Only this HTTP entry reports draining: internal readState and accepted writes
+        // must keep working while the queue drains.
+        if (stopping) {
+          json(response, 503, { error: '面板正在停止，请从启动器重新打开', code: 'PANEL_STOPPING' });
+          return;
+        }
         json(response, 200, readState(snapshot()));
         return;
       }
@@ -236,20 +263,33 @@ export function createPanelServer({ expectedIdentity, managed, ...options } = {}
       const body = await readBody(request);
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('请求 JSON 必须是对象');
 
-      if (url.pathname === '/api/lease' && leaseMs !== null) {
-        checkInstance(body);
-        if (stopping) throw panelError(503, 'PANEL_STOPPING', '面板正在停止，请从启动器重新打开');
-        if (typeof body.tabId !== 'string' || !/^[A-Za-z0-9-]{1,80}$/.test(body.tabId)) throw new Error('无效标签页标识');
-        leases.set(body.tabId, Date.now() + leaseMs);
-        scheduleLeaseExpiry();
-        json(response, 200, { ok: true });
-        return;
-      }
       if (url.pathname === '/api/stop' && managed) {
-        if (body.instanceId !== instanceId || typeof body.token !== 'string'
-          || !timingSafeEqual(Buffer.from(digest(body.token)), Buffer.from(digest(managed.token)))) {
-          json(response, 403, { error: '拒绝未授权的面板停止请求' });
-          return;
+        // One stop endpoint with two explicit authorization paths. A body that carries a
+        // `token` key is the CLI path: the private token must match as before, and a bad
+        // one is never downgraded to the page path. Without it, a same-origin panel page
+        // may stop the instance it is bound to: the browser-set Origin must equal this
+        // exact verified listener, and the body must name this very instance.
+        if (Object.hasOwn(body, 'token')) {
+          if (body.instanceId !== instanceId || typeof body.token !== 'string'
+            || !timingSafeEqual(Buffer.from(digest(body.token)), Buffer.from(digest(managed.token)))) {
+            json(response, 403, { error: '拒绝未授权的面板停止请求' });
+            return;
+          }
+        } else {
+          if (request.headers.origin !== `http://${expectedHost}`) {
+            json(response, 403, { error: '拒绝未授权的面板停止请求' });
+            return;
+          }
+          try {
+            checkInstance(body);
+          } catch (error) {
+            json(response, error.status, { error: error.message, code: error.code });
+            return;
+          }
+          if (stopping) {
+            json(response, 503, { error: '面板正在停止，请从启动器重新打开', code: 'PANEL_STOPPING' });
+            return;
+          }
         }
         json(response, 200, { ok: true });
         shutdown();
@@ -318,13 +358,6 @@ export function createPanelServer({ expectedIdentity, managed, ...options } = {}
     }
   });
   server.stopPanel = shutdown;
-  if (leaseMs !== null) {
-    server.once('listening', () => {
-      startupUntil = Date.now() + leaseMs;
-      scheduleLeaseExpiry();
-    });
-    server.once('close', () => clearTimeout(timer));
-  }
   return server;
 }
 
