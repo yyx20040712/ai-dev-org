@@ -129,11 +129,13 @@ function panelError(status, code, message) {
 }
 
 export function createPanelServer({ expectedIdentity, managed, ...options } = {}) {
-  const { html, clientBytes, iconBytes, configOptions, agentsDir, snapshot, identity, targets, initial, launchIdentity } = capturePanel(options);
+  const { html, clientBytes, iconBytes, configOptions, agentsDir, snapshot, identity, targets, launchIdentity } = capturePanel(options);
   if (expectedIdentity && !samePanelIdentity(launchIdentity, expectedIdentity)) {
     throw new Error('面板启动期间构建或本机配置作用域已变更，请重试');
   }
-  if (initial.status !== 'ready') throw panelError(503, 'CAPABILITY_UNAVAILABLE', capabilityMessage(initial));
+  // The page always opens: an unavailable capability source is a visible read-only
+  // state (served in /api/state and enforced on every write), never a refusal to
+  // start. `initial` is captured at bind time only to freeze the launch identity.
   const instanceId = managed?.instanceId ?? randomUUID();
   const readState = ({ capabilities, ...capability }) => {
     const state = panelState(configOptions, capabilities);

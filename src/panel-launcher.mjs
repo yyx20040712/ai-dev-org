@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { capabilityMessage, capabilitySource, inspectCapabilities, writeCatalogSnapshot } from './capabilities.mjs';
+import { capabilitySource, inspectCapabilities, writeCatalogSnapshot } from './capabilities.mjs';
 import { userConfigPath } from './config.mjs';
 import { defaultAgentsDir } from './agents.mjs';
 import { DEFAULT_PANEL_PORT, panelLaunchIdentity, samePanelIdentity, startPanel } from './panel.mjs';
@@ -149,13 +149,16 @@ async function surveyLaunchTargets({ preferred, local, context }) {
 }
 
 // One writer per target: a panel already using the config file or the agents
-// directory is never joined by a second one on another port.
-function conflictError(sharing, live) {
+// directory is never joined by a second one on another port. With a launch context
+// the registered line also names why the panel was not simply reused.
+function conflictError(sharing, live, context) {
   const registered = new Set(live.map(({ panel }) => panel.port));
   const lines = sharing.map(({ panel, shared }) => {
     const target = `同一${TARGET_LABEL[shared]}：${baseUrl(panel.port)}（版本 ${panel.identity.version}）`;
+    const blocker = context ? reuseBlocker(panel, context) : null;
     if (registered.has(panel.port)) {
-      return `已有已登记的面板实例正在使用${target}。同一配置或代理目录同时只允许一个面板写入；请先运行 troupe panel stop 停止它，再重新启动。`;
+      return `已有已登记的面板实例正在使用${target}${blocker ? `（${blocker}）` : ''}。`
+        + '同一配置或代理目录同时只允许一个面板写入；请先运行 troupe panel stop 停止它，再重新启动。';
     }
     return `已有${panel.legacy ? '旧版面板' : '未登记的面板'}正在使用${target}。同一配置或代理目录同时只允许一个面板写入；`
       + '本版不会与其并行运行，也不会停止不在实例记录中的进程，请先手动停止它，再重新启动。';
@@ -172,15 +175,6 @@ function assertAnswering(unverified, local) {
   throw Object.assign(new Error(`DevTroupe 面板未启动：已登记的面板实例没有应答（${silent.map((record) => baseUrl(record.port)).join('、')}），`
     + '无法确认它是否仍在使用当前的配置或代理目录。请稍后重试，或用 troupe panel status 核对；'
     + '它只监听本机回环地址，端口释放后记录会自动清理。'), { code: 'PANEL_UNANSWERED' });
-}
-
-function sourceUnavailable(inspection, skipped = []) {
-  return Object.assign(new Error([
-    'DevTroupe 面板未启动：没有可用的模型能力来源，本版不启动缺少档位的编辑器。',
-    capabilityMessage(inspection),
-    ...skipped,
-    '请从 ZCode 中启动面板，或用 TROUPE_MODEL_CATALOG 指定脱敏的模型目录后重试。',
-  ].join('\n')), { code: 'CAPABILITY_UNAVAILABLE' });
 }
 
 // A ZCode session just saw a healthy host source: persist the sanitized level map in
@@ -248,7 +242,7 @@ async function startInstance({ port, source, local, context, log }) {
     // the initial scan would have, before falling back to another port.
     const { live, sharing, found } = await surveyLaunchTargets({ preferred: port, local, context });
     if (found) return { port: found.panel.port, reused: true };
-    if (sharing.length) throw conflictError(sharing, live);
+    if (sharing.length) throw conflictError(sharing, live, context);
     return { port: await startReady(0, options, context.expected, log), reused: false };
   }
 }
@@ -267,14 +261,10 @@ async function launch({ port, log, env = process.env }) {
   return withLock(lockPath('launch'), async () => {
     const { live, sharing, unverified, found } = await surveyLaunchTargets({ preferred: port, local, context });
     if (found) return { port: found.panel.port, reused: true };
-    // Without a usable source nothing is started: the only way in is a healthy instance of the same targets.
-    if (!ready) {
-      throw sourceUnavailable(inspection, sharing
-        .filter(({ panel }) => !reusable(panel, context))
-        .map(({ panel }) => `共用当前目标的后台面板 ${baseUrl(panel.port)} 没有被复用：${reuseBlocker(panel, context)}。`));
-    }
+    // A missing capability source no longer blocks startup: the page always opens and
+    // reports the unavailable source as a read-only state. Target conflicts still do.
     assertAnswering(unverified, local);
-    if (sharing.length) throw conflictError(sharing, live);
+    if (sharing.length) throw conflictError(sharing, live, context);
     return startInstance({ port, source, local, context, log });
   }, LAUNCH_LOCK);
 }
