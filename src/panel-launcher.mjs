@@ -4,13 +4,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { capabilityMessage, capabilitySource, inspectCapabilities } from './capabilities.mjs';
+import { capabilityMessage, capabilitySource, inspectCapabilities, writeCatalogSnapshot } from './capabilities.mjs';
 import { userConfigPath } from './config.mjs';
 import { defaultAgentsDir } from './agents.mjs';
 import { DEFAULT_PANEL_PORT, panelLaunchIdentity, samePanelIdentity, startPanel } from './panel.mjs';
 import {
   baseUrl, canonicalPath, getJson, lockPath, legacyCandidatePorts, panelTargets, postJson, probePort,
-  readInstanceRecords, removeInstanceRecord, withLock, writeInstanceRecord,
+  readInstanceRecords, removeInstanceRecord, runtimeRoot, withLock, writeInstanceRecord,
 } from './panel-runtime.mjs';
 
 const modulePath = fileURLToPath(import.meta.url);
@@ -183,6 +183,14 @@ function sourceUnavailable(inspection, skipped = []) {
   ].join('\n')), { code: 'CAPABILITY_UNAVAILABLE' });
 }
 
+// A ZCode session just saw a healthy host source: persist the sanitized level map in
+// the shape a desktop launcher can feed back via TROUPE_MODEL_CATALOG. Best effort —
+// a failed write only means the next desktop cold start keeps its current guidance.
+function persistCatalogSnapshot(inspection) {
+  try { writeCatalogSnapshot(inspection, path.join(runtimeRoot(), 'model-catalog.json')); }
+  catch { /* derived data only; this launch stays valid without it */ }
+}
+
 function startBackground(port, options, log) {
   return new Promise((resolve, reject) => {
     const output = fs.openSync(log, 'a', 0o600);
@@ -251,6 +259,7 @@ async function launch({ port, log, env = process.env }) {
   const source = capabilitySource(env);
   const inspection = inspectCapabilities(source);
   const ready = inspection.status === 'ready';
+  if (ready) persistCatalogSnapshot(inspection);
   const local = localTargets();
   // Structural config errors surface here, before any port or existing panel is considered.
   const expected = panelLaunchIdentity({ source, configPath: local.configPath, agentsDir: local.agentsDir });
@@ -466,6 +475,7 @@ export async function startForegroundPanel({ port = DEFAULT_PANEL_PORT, configPa
   return withLock(lockPath('launch'), async () => {
     await assertPanelTargetsFree({ ...local, port: Number(port) || preferredPort(process.env) });
     const source = capabilitySource();
+    persistCatalogSnapshot(inspectCapabilities(source));
     const options = { configPath: local.configPath, agentsDir: local.agentsDir, source, capabilities };
     const expectedIdentity = panelLaunchIdentity(options);
     const managed = { instanceId: randomBytes(16).toString('hex'), token: randomBytes(32).toString('hex') };

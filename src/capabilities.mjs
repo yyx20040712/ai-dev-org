@@ -199,6 +199,26 @@ export function capabilitySource(env = process.env) {
   };
 }
 
+// The snapshot is the sanitized projection readCatalog already accepts: full model
+// IDs with safe level lists, never credentials, endpoints or host metadata. A desktop
+// launcher without a live ZCode session can feed it back via TROUPE_MODEL_CATALOG.
+export function writeCatalogSnapshot(snapshot, file) {
+  if (snapshot?.status !== 'ready' || snapshot.source !== 'host') return false;
+  const models = snapshot.capabilities;
+  if (!record(models) || Object.keys(models).length === 0) return false;
+  const data = {};
+  for (const [id, entry] of Object.entries(models)) {
+    if (!fullId(id) || !record(entry) || !validLevels(entry.levels)
+      || !('defaultLevel' in entry && entry.levels.includes(entry.defaultLevel))) return false;
+    data[id] = { levels: [...entry.levels], defaultLevel: entry.defaultLevel };
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const staging = `${file}.tmp`;
+  fs.writeFileSync(staging, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
+  fs.renameSync(staging, file);
+  return true;
+}
+
 function discover(source, strict = false) {
   const env = process.env;
   const host = source ?? {
