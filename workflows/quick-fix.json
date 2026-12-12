@@ -2,15 +2,15 @@
   "schemaVersion": 1,
   "id": "quick-fix",
   "title": "主控直接修复",
-  "description": "适用于目标和范围明确的小改动，由主控直接实现并验证，不创建子代理。",
+  "description": "目标和范围明确的小改动由主控直接实现并验证，无需派岗或双审。",
   "steps": [
     {
       "id": "implement",
       "role": "controller",
       "dependsOn": [],
       "optional": false,
-      "when": "主控可以直接完成的小改动",
-      "acceptance": "相关修改、测试和最终 diff 均已检查，失败已修复或如实报告；受影响的活文档已同步，无文档影响时不创建文档"
+      "when": "主控可在已有授权范围内直接完成，不涉及正式按计划派工",
+      "acceptance": "核对改动、相关测试和最终 diff，报告失败及未验项；仅在有影响时更新活文档"
     }
   ]
 }

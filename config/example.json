@@ -1,6 +1,6 @@
 {
-  "schemaVersion": 1,
-  "slots": {
+  "schemaVersion": 2,
+  "models": {
     "primary": {
       "model": "your-provider-id/your-model-id",
       "multimodal": true,
@@ -13,11 +13,21 @@
     }
   },
   "roles": {
-    "research": { "slots": ["primary", "alternate"] },
-    "planner": { "slots": ["primary", "alternate"], "slotLevels": { "alternate": "xhigh" } },
-    "plan_reviewer": { "slots": ["primary"] },
-    "executor": { "slots": ["alternate", "primary"] },
-    "implementation_reviewer": { "slots": ["primary"] },
-    "vision": { "slots": ["primary"] }
+    "research": [{ "model": "primary" }, { "model": "alternate" }],
+    "planner": [{ "model": "primary" }, { "model": "alternate", "level": "xhigh" }],
+    "plan_reviewer": [{ "model": "primary" }],
+    "executor": [{ "model": "alternate" }, { "model": "primary" }],
+    "implementation_reviewer": [{ "model": "primary" }],
+    "vision": [{ "model": "primary" }]
+  },
+  "presets": {
+    "主模型优先": {
+      "research": ["primary", "alternate"],
+      "planner": ["primary", "alternate"],
+      "plan_reviewer": ["primary"],
+      "executor": ["primary", "alternate"],
+      "implementation_reviewer": ["primary"],
+      "vision": ["primary"]
+    }
   }
 }

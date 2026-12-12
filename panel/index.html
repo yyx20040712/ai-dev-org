@@ -197,7 +197,7 @@ body { margin: 0; }
 .dt-window-mark { width: 17px; height: 17px; flex: none; color: #70e4ca; }
 .dt-window-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dt-window-mode { flex: none; color: #70e4ca; letter-spacing: .06em; }
-.dt-workspace { position: relative; display: grid; grid-template-columns: 112px minmax(0, 1.35fr) minmax(160px, .8fr); min-height: 0; overflow: hidden; }
+.dt-workspace { position: relative; display: grid; grid-template-columns: 154px minmax(0, 1.35fr) minmax(160px, .8fr); min-height: 0; overflow: hidden; }
 .dt-file-tree { min-width: 0; padding: 15px 10px; border-right: 1px solid #1c303a; background: #0a1722; }
 .dt-file-tree-title { margin: 0 7px 12px; color: #728c96; font: 9px/1.4 var(--utility); letter-spacing: .08em; text-transform: uppercase; }
 .dt-file-list { display: grid; gap: 4px; }
@@ -418,7 +418,7 @@ body { margin: 0; }
     --surface-raised: #f7fbfb;
     --surface-inset: #d6e5e7;
     --ink: #142d36;
-    --muted: #4f6c75;
+    --muted: #415e67;
     --line: #b4cdd1;
     --line-strong: #84a8af;
     --accent: #0b766c;
@@ -547,6 +547,109 @@ body { margin: 0; }
   .dt-panel-footer { padding-block: 8px; }
   .dt-status { min-height: 28px; }
 }
+.dt-masthead, .dt-head-actions, .dt-head-stats, .dt-mode { display: flex; align-items: center; gap: 10px; }
+.dt-masthead { flex-wrap: wrap; gap: 10px 22px; }
+.dt-head-actions { margin-left: auto; flex-wrap: wrap; }
+.dt-head-actions button, .dt-global-actions button, .dt-add-form button, .dt-add-form select { font-size: 12px; }
+.dt-mode { padding: 3px; gap: 2px; background: var(--surface-inset); border-radius: 12px; border: 1px solid var(--line); }
+.dt-mode button { min-height: 32px; padding-block: 4px; border-color: transparent; color: var(--muted); background: transparent; }
+.dt-mode button[aria-pressed="true"] { background: var(--surface-raised); border-color: var(--line-strong); color: var(--accent-strong); box-shadow: 0 2px 3px rgba(0,22,27,.12); }
+.dt-head-stats { color: var(--muted); font-size: 13px; }
+.dt-head-stats span + span { padding-left: 12px; border-left: 1px solid var(--line-strong); }
+.dt-root .dt-primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.dt-root .dt-primary:hover:not(:disabled) { background: var(--accent-strong); color: var(--on-accent); }
+.dt-role-view .dt-model-head { align-items: center; }
+.dt-route-name, .dt-panel-title, .dt-slot-top { font-size: 14px; }
+.dt-route-summary h3, .dt-route-level select, .dt-route-level span, .dt-slot-capability, .dt-slot-model, .dt-slot-id, .dt-lifecycle-note, .dt-route-total, .dt-add-form label, .dt-status, .dt-model-ident code { font-size: 12px; }
+.dt-route-level button, .dt-model-actions button, .dt-preset-row button { font-size: 12px; padding: 3px 8px; min-height: 30px; }
+.dt-route-model, .dt-route-agent, .dt-step-actions button, .dt-route-name code, .dt-route-order,
+.dt-scene-kicker, .dt-windowbar, .dt-file-tree-title, .dt-file-item, .dt-editor-tab, .dt-monitor-status, .dt-preview-head { font-size: 12px; }
+.dt-line-number { color: #8eaab2; }
+.dt-file-item span { overflow-wrap: anywhere; white-space: normal; }
+.dt-route-agent { color: var(--muted); }
+.dt-route-model { color: var(--ink); }
+.dt-indicator { font: 500 12px/1.5 var(--body); white-space: nowrap; }
+.dt-route-name .dt-indicator { margin-left: auto; }
+[data-tone="ok"] { color: var(--accent); }
+[data-tone="muted"] { color: var(--muted); }
+[data-tone="error"], .dt-problems, [data-dialog-error] { color: var(--danger); }
+.dt-first { width: 100%; margin-top: 12px; }
+.dt-status { min-height: 1.5em; max-height: min(5em, 12dvh); overflow: auto; overflow-wrap: anywhere; }
+.dt-help { top: 59px; left: 12px; padding: 20px; }
+.dt-help strong { font-size: 14px; }
+.dt-help p, .dt-config-line { font-size: 13px; overflow-wrap: anywhere; }
+.dt-help [data-diagnostic]:not(:empty) { color: var(--danger); margin-bottom: 12px; }
+.dt-lifecycle-note > span:not(:empty)::before { content: '·'; margin-right: 9px; }
+.dt-board { min-width: 0; min-height: 0; overflow: auto; border: 1px solid var(--line-strong); border-radius: 16px; padding: clamp(18px, 2.1vw, 34px); background: var(--surface); box-shadow: 0 24px 50px rgba(8,32,42,.13); }
+.dt-board-heading { display: flex; align-items: baseline; justify-content: space-between; color: var(--muted); font-size: 12px; }
+.dt-board-heading h2 { margin: 0; font: 700 24px/1.3 var(--display); color: var(--ink); }
+.dt-board-metrics { display: flex; gap: clamp(16px, 4vw, 60px); color: var(--muted); font-size: 12px; margin: 22px 0; }
+.dt-board-metrics strong { display: block; color: var(--accent); font: 600 30px/1.25 var(--utility); }
+.dt-board-metrics small { font-size: 16px; color: var(--muted); }
+.dt-board .dt-board-line { display: grid; grid-template-columns: 1.1fr 2.5fr 1fr .7fr 1.1fr; width: 100%; align-items: center; gap: 10px; min-height: clamp(60px, 8vh, 88px); border: 0; border-radius: 0; border-top: 1px solid var(--line); background: transparent; text-align: left; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.dt-board .dt-board-labels { min-height: 36px; padding: 6px 12px; background: var(--surface-inset); color: var(--muted); font-size: 12px; }
+.dt-board .dt-board-line[aria-pressed="true"] { background: var(--accent-soft); }
+.dt-board-line code { display: block; font-size: 11px; color: var(--muted); margin-top: 3px; }
+.dt-slot-top, .dt-model-actions { overflow-wrap: anywhere; }
+.dt-model-actions, .dt-preset-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
+.dt-model-actions > span, .dt-preset-row > strong { flex: 1 1 110px; font-size: 12px; }
+.dt-dialog { width: min(490px, calc(100vw - 24px)); max-height: min(86dvh, 750px); color: var(--ink); overflow: auto; overflow-wrap: anywhere; border-radius: 16px; border: 1px solid var(--line-strong); background: var(--surface); box-shadow: 0 22px 70px rgba(0,12,20,.36); padding: 0; }
+.dt-dialog[open], .dt-help:not([hidden]) { animation: dt-reveal 140ms ease-out; }
+@keyframes dt-reveal { from { opacity: .35; } to { opacity: 1; } }
+.dt-dialog::backdrop { background: rgba(3,16,23,.58); backdrop-filter: blur(3px); }
+.dt-dialog-header { position: sticky; z-index: 1; top: 0; display: flex; justify-content: space-between; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.dt-dialog-header h2 { margin: 0; font-size: 20px; }
+.dt-dialog-header button { min-width: 36px; min-height: 36px; font-size: 20px; line-height: 1; padding: 3px; background: transparent; }
+.dt-dialog-body { padding: 18px 20px 22px; }
+.dt-dialog-body h3 { font-size: 14px; margin: 16px 0 6px; }
+.dt-dialog-body ul { padding-left: 18px; margin: 0; font-size: 12px; }
+.dt-dialog-body li + li { margin-top: 5px; }
+.dt-counts { font-size: 15px; font-weight: 650; }
+.dt-dialog form { display: grid; gap: 14px; }
+.dt-dialog label { display: grid; gap: 5px; min-width: 0; font-size: 13px; font-weight: 600; }
+.dt-dialog input:not([type="checkbox"]) { min-width: 0; width: 100%; height: 40px; padding: 7px 10px; font: 14px var(--body); background: var(--surface-raised); color: var(--ink); border: 1px solid var(--line-strong); border-radius: 8px; }
+.dt-dialog input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dt-dialog input:read-only:not([type="checkbox"]) { color: var(--muted); }
+.dt-dialog output { margin-top: -8px; color: var(--muted); font-size: 12px; }
+.dt-field-pair, .dt-assignments, .dt-dialog [data-preset-form] { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.dt-dialog [data-preset-form] { grid-template-columns: minmax(0,1fr) auto; align-items: end; }
+.dt-dialog .dt-check { display: flex; align-items: center; min-height: 27px; gap: 7px; cursor: pointer; }
+.dt-dialog fieldset { min-width: 0; border: 1px solid var(--line); padding: 12px; border-radius: 10px; }
+.dt-dialog legend { font-size: 13px; padding: 0 4px; }
+.dt-check input { margin: 0; width: 17px; height: 17px; accent-color: var(--accent); }
+.dt-check:has(:disabled) { color: var(--muted); cursor: not-allowed; }
+.dt-modal-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 14px; margin-top: 12px; border-top: 1px solid var(--line); }
+.dt-preset-row { border-top: 1px solid var(--line); padding-top: 10px; }
+[data-dialog-error] { margin: 0; padding: 12px 20px; background: var(--danger-soft); font-size: 13px; }
+@media (min-width: 1181px) {
+  .dt-workbench { grid-template-columns: minmax(0,1.12fr) minmax(492px,.88fr); }
+}
+@media (max-width: 1180px) {
+  .dt-head-stats { display: none; }
+  .dt-global-actions button { padding-inline: 7px; }
+  .dt-board .dt-board-line { gap: 6px; padding-inline: 7px; font-size: 12px; }
+}
+@media (max-width: 920px) {
+  .dt-workbench { grid-template-columns: minmax(0, 1fr); }
+  .dt-model-panel { height: max(645px, 82dvh); min-height: 0; }
+  .dt-head-actions { margin-left: 0; }
+}
+@media (max-width: 620px) {
+  .dt-head-actions { gap: 5px; width: 100%; justify-content: space-between; }
+  .dt-head-actions button { padding-inline: 7px; }
+  .dt-board { padding: 14px 10px; }
+  .dt-board .dt-board-line { grid-template-columns: 54px minmax(0, 1fr) 46px 28px 59px; gap: 3px; padding-inline: 3px; font-size: 11px; }
+  .dt-board-metrics { justify-content: space-between; }
+  .dt-board-line code { font-size: 10px; }
+  .dt-status { max-height: 4.5em; }
+  .dt-route-name .dt-indicator { margin-left: 0; }
+  .dt-panel-toolbar { padding-inline: 9px; }
+  .dt-global-actions { gap: 4px; }
+  .dt-global-actions button { padding-inline: 6px; }
+  .dt-role-view, .dt-slots-view { padding-inline: 10px; }
+  .dt-add-form { grid-template-columns: minmax(0, 1fr); }
+  .dt-help { top: 77px; max-height: calc(100% - 90px); }
+}
 @media (prefers-reduced-motion: reduce) {
   .dt-root *, .dt-root *::before, .dt-root *::after { scroll-behavior: auto !important; animation: none !important; transition: none !important; }
   .dt-root button:active:not(:disabled) { transform: none; }
@@ -558,7 +661,15 @@ body { margin: 0; }
   <div class="dt-shell">
     <header class="dt-masthead">
       <h1 class="dt-brand-heading" id="dt-title"><span class="dt-brand" data-text="DevTroupe">DevTroupe</span></h1>
-      <p class="dt-intro">基于一系列工程约束提高工程交付质量的轻量软件开发协作插件</p>
+      <div class="dt-head-stats"><span data-model-count>— 个模型</span><span data-route-count>— 条路由</span></div>
+      <div class="dt-head-actions">
+        <div class="dt-mode" role="group" aria-label="工作台视图">
+          <button type="button" data-bench="stage" data-requires-state aria-pressed="true" disabled>岗位剧场</button>
+          <button type="button" data-bench="overview" data-requires-state aria-pressed="false" disabled>六岗总览</button>
+        </div>
+        <button type="button" data-bench="models" data-requires-state disabled>模型库</button>
+        <button type="button" data-bench="presets" data-requires-state data-write disabled>路由组合</button>
+      </div>
     </header>
     <main class="dt-workbench">
       <section class="dt-scene-panel" aria-label="按需选用的岗位与交接示例">
@@ -604,25 +715,37 @@ body { margin: 0; }
           <div class="dt-monitor-stand" aria-hidden="true"></div>
         </div>
         <div class="dt-scene-info">
-          <div class="dt-scene-caption"><span class="dt-scene-kicker" data-scene-kicker>岗位示例 · 按需选用 / 调研</span><h2 data-scene-title>调研</h2><p data-scene-description id="dt-scene-description">检索代码或资料，可用本地命令和小实验核验，区分事实、来源与推断。</p></div>
+          <div class="dt-scene-caption"><span class="dt-scene-kicker" data-scene-kicker>岗位示例 / 调研</span><h2 data-scene-title>调研</h2></div>
           <div class="dt-step-actions"><button type="button" data-action="previous">上一岗位</button><button type="button" data-action="replay">重播本岗</button><button type="button" data-action="next">下一岗位</button></div>
         </div>
       </section>
+      <section class="dt-board" data-board aria-label="六岗总览" hidden></section>
       <aside class="dt-model-panel" aria-label="岗位导航与模型配置">
         <div class="dt-panel-toolbar">
           <strong class="dt-panel-title">模型路由</strong>
-          <div class="dt-global-actions"><button type="button" data-action="open" disabled>开启</button><button type="button" data-action="stop" disabled>关闭</button><button type="button" data-action="refresh">刷新</button><button type="button" class="dt-primary" data-action="sync" data-requires-state disabled>重新生成代理</button><button type="button" class="dt-help-button" data-action="help" aria-label="操作与路由说明" aria-expanded="false" aria-controls="dt-help">?</button></div>
-          <p class="dt-lifecycle-note" data-lifecycle-note><strong data-lifecycle-state>未连接</strong><span>关闭会停止本实例，影响它的所有标签；不删除配置或已生成代理</span></p>
+          <div class="dt-global-actions">
+            <button type="button" data-action="open" disabled>开启</button>
+            <button type="button" data-action="stop" disabled>关闭</button>
+            <button type="button" data-action="refresh">刷新</button>
+            <button type="button" class="dt-primary" data-action="sync" data-bench="sync" data-requires-state disabled>同步代理</button>
+            <button type="button" class="dt-primary" data-bench="migrate" hidden>迁移预览</button>
+            <button type="button" class="dt-help-button" data-action="help" aria-label="操作与路由说明" aria-expanded="false" aria-controls="dt-help">?</button>
+          </div>
+          <p class="dt-lifecycle-note" data-lifecycle-note><strong data-lifecycle-state>未连接</strong><span data-source></span><span data-sync-status></span><span data-session-status></span></p>
         </div>
         <aside class="dt-help" id="dt-help" data-help hidden aria-label="操作与路由说明">
           <h2>操作与路由说明</h2>
+          <p data-diagnostic></p>
           <ol>
-            <li><strong>浏览岗位工作</strong><p>按任务选用岗位，无需逐岗运行。这里的交接只是示例：点选岗位可跳转；聚焦时间轴后可用方向键或 Home、End 导航，滚轮可正放或倒放。</p></li>
-            <li><strong>开启与关闭</strong><p>「开启」只核对原实例，仍是本实例才重新进入；「关闭」停止本面板实例，影响它的所有标签，不删除配置或已生成代理。没有页面时可用 <code>troupe panel status</code> 查询、<code>troupe panel stop</code> 停止。</p></li>
-            <li><strong>调整模型顺序</strong><p>拖动模型手柄并在列表内松手即可排序。首项是首选模型，其余项依次回退。</p></li>
-            <li><strong>移除模型路由</strong><p>拖入底部独立区域才会移除，不会删除全局槽位。手柄聚焦后也可用方向键排序、Delete 移除。</p></li>
-            <li><strong>选择思考档位</strong><p>每条路由单独选档，未设置时用 high（模型支持时）。未核实表示本地没有该模型的档位资料。</p></li>
-            <li><strong>同步代理</strong><p>视觉岗只使用多模态槽位。修改后重新生成代理，再新建会话使配置生效。</p></li>
+            <li><strong>首次配置与升级</strong><p>在「模型库」添加模型，选择或输入完整的 provider/model。别名限 1–128 位小写字母、数字或连字符，首字符不能是连字符。勾选岗位，再预览并同步代理。旧配置先点「迁移预览」，确认后备份并转换；不会自动改项目文件。</p></li>
+            <li><strong>同步与生效</strong><p>仅调整已有模型的顺序，下次新派工重新选路，不必重建。增删绑定、更换模型、实际档位或提示词变化时，点「同步代理」核对变更，确认后新建会话。已同步只表示本地档案一致，不证明当前会话已加载或远程可用。原实例续跑不换模型。</p></li>
+            <li><strong>模型与岗位</strong><p>在模型库编辑会影响该模型关联的全部岗位。更换模型后需重新确认图片能力，视觉岗只接受已确认的模型。移除模型会同时移除关联路由，移除单条路由不会删除模型。</p></li>
+            <li><strong>排序与移除</strong><p>拖动手柄排序，首项优先，其余按顺序回退。拖入底部删除区移除；也可聚焦手柄按方向键排序、Delete 移除。删除后再添加会从默认档位开始。</p></li>
+            <li><strong>档位与冲突</strong><p>未指定时默认 high，模型明确不支持时留空。未核实表示没有档位资料；冲突项需选择支持的档位或恢复默认。来源不可用时只读，修复后刷新。桌面冷启动可用上次宿主快照，实际能力以 ZCode 为准。</p></li>
+            <li><strong>组合与项目</strong><p>组合保存六岗顺序，应用时保留之后新增的路由在末尾。面板仅管理用户层；项目可从已有绑定中选择和排序，任务指令优先。用 <code>troupe resolve planner --json</code> 核对项目实际候选。</p></li>
+            <li><strong>任务排练</strong><p>在 ZCode 输入「/dev-troupe 只排练这个任务，不实施」，或在项目中用 <code>troupe workflow plan feature --from plan --to plan-review --resolve</code> 查看区间和实际候选。可指定本次只用某个模型或供应商，不改变长期路由。</p></li>
+            <li><strong>岗位剧场</strong><p data-scene-description id="dt-scene-description"></p><p>动画仅为示例。聚焦时间轴后用方向键或 Home、End 导航，滚轮正放或倒放。「六岗总览」显示本机配置，可直接选择岗位。</p></li>
+            <li><strong>开启与关闭</strong><p>「开启」只重连原实例。关闭会停止本实例，影响它的所有标签；不删除配置或已生成代理。关掉标签页不会停服。用 <code>troupe panel status</code> 核对、<code>troupe panel stop</code> 停止。实例更换或服务已停时从 ZCode 重新启动，按返回的 URL 进入；更新插件前先停服。</p></li>
           </ol>
           <div class="dt-config-line"><span>用户配置</span><code data-config-path>读取中</code></div>
         </aside>
@@ -636,6 +759,7 @@ body { margin: 0; }
       </aside>
     </main>
   </div>
+  <dialog class="dt-dialog" data-dialog aria-labelledby="dt-dialog-title"></dialog>
   <p class="dt-sr-only" data-scene-status aria-live="polite"></p>
 </section>
 <script type="module">
@@ -763,7 +887,10 @@ body { margin: 0; }
   // 快照、绑定、终身约束、生命周期、忙标记与动作许可都在 /panel-client.mjs 的客户端里；
   // 页面只保留当前视图的展示镜像、dataset 映射与事件接线，不保留可单独推进的
   // state/revision/id，也不能绕过客户端直接检查 HTTP 或发送配置写。
-  const WRITE_CONTROLS = '[data-action="sync"], [data-action="add"], [data-action="clear-level"], [data-route-level], [data-add-select], [data-drag-handle]';
+  const WRITE_CONTROLS = '[data-write], [data-action="sync"], [data-action="add"], [data-action="clear-level"], [data-route-level], [data-add-select], [data-drag-handle]';
+  const selections = new Map();
+  let workbench;
+  let benchViews;
   let client = null;
   let view = null;
 
@@ -808,8 +935,9 @@ body { margin: 0; }
   }
 
   function applyWriteGate() {
-    const blocked = Boolean(view && !view.canWrite);
-    for (const control of root.querySelectorAll('button, select')) {
+    const blocked = !view?.canWrite;
+    q('[data-bench="migrate"]').disabled = !view?.canMigrate || view.busy;
+    for (const control of root.querySelectorAll('button, select, input')) {
       if (!control.matches(WRITE_CONTROLS)) continue;
       if (blocked) {
         if (!control.disabled) control.dataset.writeGate = 'true';
@@ -1046,7 +1174,11 @@ body { margin: 0; }
     activeIndex = next;
     root.dataset.activeStop = stops[next].id;
     updateNavigation();
-    if (state && changed) renderPanel();
+    if (state && changed) {
+      renderPanel();
+      q('[data-models-pane]').scrollTop = 0;
+      workbench.selectBoardRole();
+    }
     if (changed) turnPanelPage();
     if (announceSelection) setText('[data-scene-status]', `已选择${stops[next].title}，第 ${next + 1} 项，共 ${stops.length} 项。`);
   }
@@ -1134,13 +1266,14 @@ body { margin: 0; }
   }
 
   function renderRouteLevel(role, route) {
+    if (route.levelStatus === 'unavailable') return `<div class="dt-route-level"><span>请求档位 · ${esc(route.requestedLevel)}</span></div>`;
     // A conflict keeps the requested level visible (it is what the file asks for) and
     // offers the supported alternatives, but never silently picks one instead.
     const conflict = route.levelStatus === 'conflict' && typeof route.requestedLevel === 'string' && route.requestedLevel;
     const levels = conflict
       ? (Array.isArray(route.levels) ? route.levels.filter((level) => typeof level === 'string' && level !== route.requestedLevel) : [])
       : route.levels ?? (route.level === null ? [] : [route.level]);
-    if (!conflict && !levels.length) return '';
+    if (!conflict && !levels.length) return '<div class="dt-route-level"><span>无档位</span></div>';
     const options = [
       ...(conflict ? [`<option value="${esc(route.requestedLevel)}" selected disabled>${esc(route.requestedLevel)}（不支持）</option>`] : []),
       ...levels.map((level) => `<option value="${esc(level)}" ${!conflict && route.level === level ? 'selected' : ''}>${esc(level)}</option>`)
@@ -1148,12 +1281,12 @@ body { margin: 0; }
     const status = conflict ? `不支持 ${route.requestedLevel}` : route.levels === null ? '未核实' : route.level === null ? '未选择' : '';
     // Without capability data the offered levels are unknown, so the picker is read-only.
     const readOnly = !conflict && route.levels === null ? ' disabled' : '';
-    return `<div class="dt-route-level"><select data-route-level="${esc(route.slot)}" data-role="${esc(role.role)}" aria-label="${esc(role.title)} ${esc(route.slot)} 路由思考档位"${readOnly}>${options}</select>${status ? `<span data-level-status="${esc(route.levelStatus)}">${esc(status)}</span>` : ''}${conflict ? clearLevelButton(role, route.slot) : ''}</div>`;
+    return `<div class="dt-route-level"><select data-route-level="${esc(route.slot)}" data-role="${esc(role.role)}" aria-label="${esc(role.title)} ${esc(route.slot)} 路由思考档位"${readOnly}>${options}</select>${status ? `<span data-level-status="${esc(route.levelStatus)}">${esc(status)}</span>` : ''}${conflict ? clearLevelButton(role, route.slot) : ['explicit', 'unverified'].includes(route.levelStatus) ? `<button type="button" data-action="clear-level" data-role="${esc(role.role)}" data-slot="${esc(route.slot)}">恢复默认</button>` : ''}</div>`;
   }
 
   function renderRoutes(role) {
     if (!role.routes.length) {
-      return '<div class="dt-empty"><strong>当前没有模型路由</strong><p>该岗位当前已停用。</p></div>';
+      return '<div class="dt-empty"><strong>岗位已停用</strong></div>';
     }
     return `<ol class="dt-route-list" aria-label="${esc(role.title)}模型顺序">${role.routes.map((route, index) => {
       const label = route.label || route.slot;
@@ -1161,26 +1294,34 @@ body { margin: 0; }
         <li class="dt-route" data-route-slot="${esc(route.slot)}" data-role="${esc(role.role)}">
           <button type="button" class="dt-drag-handle" draggable="true" data-drag-handle data-action="drag" data-role="${esc(role.role)}" data-slot="${esc(route.slot)}" aria-label="拖拽排序 ${esc(route.agent)}" aria-keyshortcuts="ArrowUp ArrowDown Delete"><svg viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M5 4h8M5 9h8M5 14h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
           <span class="dt-route-order">${index === 0 ? '首选' : `回退 ${index}`}<small>${String(index + 1).padStart(2, '0')}</small></span>
-          <div class="dt-route-main"><div class="dt-route-name"><span>${esc(label)}</span><code>${esc(route.slot)}</code></div><code class="dt-route-agent">${esc(route.agent)}</code><code class="dt-route-model">${esc(route.model)}</code>${renderRouteLevel(role, route)}</div>
+          <div class="dt-route-main"><div class="dt-route-name"><span>${esc(label)}</span><code>${esc(route.slot)}</code><span class="dt-indicator" data-tone="${route.levelStatus === 'conflict' || route.profileStatus === 'unowned' ? 'error' : route.profileStatus === 'synced' ? 'ok' : 'muted'}">${benchViews.profileLabel(route)}</span></div><code class="dt-route-model">${esc(route.model)}</code><code class="dt-route-agent">${esc(route.agent)}</code>${renderRouteLevel(role, route)}</div>
         </li>`;
     }).join('')}</ol>`;
   }
 
   function renderRole(role) {
     const available = availableSlots(role);
-    const options = available.length
-      ? available.map((slot) => `<option value="${esc(slot.id)}">${esc(slot.label || slot.id)} · ${esc(slot.id)}</option>`).join('')
-      : '<option value="">没有可添加的槽位</option>';
+    const options = available.map((slot) => `<option value="${esc(slot.id)}">${esc(slot.label || slot.id)} · ${esc(slot.model)}</option>`).join('');
+    const previous = selections.get(role.role);
+    const selected = previous ? available.find((s) => s.id === previous.id && s.model === previous.model) : available[0];
+    if (selected) selections.set(role.role, { id: selected.id, model: selected.model });
     panelContent.innerHTML = `
       <section class="dt-role-view" data-role-module="${esc(role.role)}" aria-labelledby="dt-role-heading">
-        <div class="dt-model-head"><div class="dt-model-ident"><p class="dt-section-label">当前岗位</p><h2 id="dt-role-heading">${esc(role.title)}</h2><code>${esc(role.role)}</code><span class="dt-route-total" data-route-total>${role.routes.length} 条路由</span></div></div>
-        <p class="dt-role-description">${esc(role.description)}</p>
+        <div class="dt-model-head"><div class="dt-model-ident"><h2 id="dt-role-heading">${esc(role.title)}</h2><code>${esc(role.role)}</code></div><span class="dt-route-total" data-route-total>${role.routes.length} 条路由</span></div>
         <div class="dt-route-summary"><h3>首选与回退顺序</h3></div>
         ${renderRoutes(role)}
-        ${(role.inactiveLevelConflicts ?? []).map(({ slot, requestedLevel }) => `<div class="dt-route-level"><span>未启用槽位 ${esc(slot)} 不支持 ${esc(requestedLevel)}</span>${clearLevelButton(role, slot)}</div>`).join('')}
-        <div class="dt-add-form"><label for="dt-add-${esc(role.role)}">添加模型槽位${role.role === 'vision' ? '，仅列出多模态候选' : ''}</label><select id="dt-add-${esc(role.role)}" data-add-select="${esc(role.role)}" ${available.length ? '' : 'disabled'}>${options}</select><button type="button" data-action="add" data-role="${esc(role.role)}" ${available.length ? '' : 'disabled'}>添加槽位</button></div>
-        <div class="dt-delete-zone" data-delete-zone hidden>松开以移除当前模型，不会删除全局槽位</div>
+        <div class="dt-add-form"><label for="dt-add-${esc(role.role)}">${role.role === 'vision' ? '多模态候选' : '候选模型'}</label>
+          <select id="dt-add-${esc(role.role)}" data-add-select="${esc(role.role)}" ${available.length ? '' : 'disabled'}>${options || '<option value="">无可选模型</option>'}</select>
+          <button type="button" data-action="add" data-role="${esc(role.role)}" ${selected ? '' : 'disabled'}>添加路由</button>
+        </div>
+        ${!state.slots.length ? '<button type="button" data-write data-bench="new" class="dt-primary dt-first">添加模型</button>' : ''}
+        <div class="dt-delete-zone" data-delete-zone hidden>移除此路由</div>
       </section>`;
+    if (available.length) {
+      const picker = q('[data-add-select]');
+      if (!selected) picker.prepend(new Option('请重新选择', ''));
+      picker.value = selected?.id || '';
+    }
     for (const route of role.routes) {
       if (route.level !== null || route.levelStatus === 'conflict') continue;
       const select = q(`[data-route-level="${css(route.slot)}"]`);
@@ -1188,26 +1329,18 @@ body { margin: 0; }
     }
   }
 
-  function renderSlots() {
-    panelContent.innerHTML = `
-      <section class="dt-slots-view" data-role-module="slots" aria-labelledby="dt-slots-heading">
-        <p class="dt-section-label">本地配置总览</p><h2 id="dt-slots-heading">模型槽位与配置</h2>
-        <p class="dt-slots-intro">共有 ${state.slots.length} 个模型槽位，${state.roles.length} 个岗位合计 ${routeTotal()} 条路由。视觉岗只使用支持多模态输入的槽位。</p>
-        <div class="dt-slot-list">${state.slots.map((slot) => `<article class="dt-slot"><div class="dt-slot-top"><span class="dt-slot-name">${esc(slot.label || slot.id)}</span><code class="dt-slot-id">${esc(slot.id)}</code></div><code class="dt-slot-model">${esc(slot.model)}</code><p class="dt-slot-capability">${slot.multimodal ? '支持文本与多模态输入' : '支持文本输入'}</p></article>`).join('')}</div>
-      </section>`;
-  }
-
   function renderPanel() {
     if (!state) return;
     clearDrag();
     const stop = stops[activeIndex];
-    if (stop.id === 'slots') renderSlots();
+    if (stop.id === 'slots') panelContent.innerHTML = benchViews.modelsView(state);
     else renderRole(getRole(stop.id));
     applyWriteGate();
   }
 
   function render() {
     setText('[data-config-path]', state.configPath);
+    workbench.paint();
     updateNavigation();
     renderPanel();
     if (sceneMode === 'slots') visualKey = '';
@@ -1223,7 +1356,7 @@ body { margin: 0; }
       root.dataset.ready = 'true';
       const capability = state.capability;
       const unavailable = capability?.status === 'unavailable';
-      const note = unavailable ? `服务在运行，模型档位来源不可用：${capability.message || capability.reason || '原因未知'}。` : '';
+      const note = unavailable ? `模型档位来源不可用：${capability.reason || '原因未知'}。` : '';
       announce(`已加载 ${state.slots.length} 个模型槽位，共 ${routeTotal()} 条路由。${note}`, unavailable);
     } else if (result.kind === 'failed') {
       reportFailure(result, { allowLoadErrorPanel: true });
@@ -1234,9 +1367,9 @@ body { margin: 0; }
   // 终态播报：有界核对给出的确定终态不被通用失败文案覆盖。
   function announceSettled(result) {
     if ((result.terminal ?? result.kind) === 'closed') {
-      announce('已确认原实例关闭，地址已让出。请从 ZCode 打开面板，或在终端运行 troupe panel，按实际返回的 URL 重新进入。');
+      announce('已确认原实例关闭，地址已让出。');
     } else {
-      announce(`${result.selfInitiated ? '已受理关闭' : '实例正在停止'}，但无法确认原实例（${result.originalId}）是否退出；请用 troupe panel status 核对后再进入。`, true);
+      announce(`${result.selfInitiated ? '已受理关闭' : '实例正在停止'}，但无法确认原实例（${result.originalId}）是否退出。`, true);
     }
   }
 
@@ -1245,10 +1378,10 @@ body { margin: 0; }
       announceSettled(result);
     } else if (result.lost && allowLoadErrorPanel) {
       // 首读/刷新撞上接替者：只指引重新打开，不改写工作区。
-      announce('面板实例已更换，为避免误写已禁止修改；请重新打开面板页面。', true);
+      announce('面板实例已更换，已禁止修改。', true);
       return;
     } else if (result.disconnected) {
-      announce(`无法连接面板服务：${result.reason}。已保留最后读取的数据为只读；可用「开启」重连。`, true);
+      announce(`无法连接面板服务：${result.reason}。已保留最后读取的数据为只读。`, true);
     } else {
       announce(`操作失败：${result.reason}${result.lost ? '；面板实例已更换，已禁止修改，请重新打开面板页面。' : ''}`, true);
     }
@@ -1272,14 +1405,14 @@ body { margin: 0; }
       announceSettled({ ...result, terminal: result.kind, selfInitiated: true });
     } else if (result.kind === 'replaced') {
       // 离开 stopping 进入已更换终态：只有原 id 可再经「开启」核对。
-      announce('面板实例已更换，为避免误写已禁止修改；请重新打开面板页面（从 ZCode 打开，或在终端运行 troupe panel）。', true);
+      announce('面板实例已更换，已禁止修改。', true);
     } else if (result.kind === 'rejected') {
       announce('停止请求被拒，本次未受理；请核对本页绑定的实例，或用 troupe panel status 核对。', true);
     } else if (result.kind === 'refused') {
-      announce(`停止请求未受理（${result.detail || '应答不符约定'}）；请用 troupe panel status 核对，不要据此认定服务仍在运行。`, true);
+      announce(`停止请求未受理（${result.detail || '应答不符约定'}）。`, true);
     } else if (result.kind === 'unknown') {
       const reason = result.evidence === 'unreadable' ? '停止应答无法解读，结果不明' : '停止请求无应答，结果不明';
-      announce(`${reason}；未确认实例（${result.originalId}）是否关闭。请用 troupe panel status 核对，或用「开启」重新核对原实例。`, true);
+      announce(`${reason}；未确认实例（${result.originalId}）是否关闭。`, true);
     }
   }
 
@@ -1291,7 +1424,7 @@ body { margin: 0; }
       return;
     }
     if (result.kind === 'failed') {
-      announce('无法核对原面板实例；请从 ZCode 打开面板，或在终端运行 troupe panel，按实际返回的 URL 重新进入。', true);
+      announce('无法核对原面板实例。', true);
     }
   }
 
@@ -1307,14 +1440,14 @@ body { margin: 0; }
     const wasBusy = root.getAttribute('aria-busy') === 'true';
     if (next.busy) {
       root.setAttribute('aria-busy', 'true');
-      for (const control of root.querySelectorAll('button, select')) {
+      for (const control of root.querySelectorAll('button, select, input')) {
         if (!wasBusy) control.dataset.panelBusyDisabled = String(control.disabled);
         control.disabled = true;
       }
       return;
     }
     root.removeAttribute('aria-busy');
-    for (const control of root.querySelectorAll('button, select')) {
+    for (const control of root.querySelectorAll('button, select, input')) {
       if (control.dataset.panelBusyDisabled === undefined) continue;
       const requiresState = control.hasAttribute('data-requires-state');
       control.disabled = requiresState ? !state : control.dataset.panelBusyDisabled === 'true';
@@ -1354,6 +1487,12 @@ body { margin: 0; }
   // location.reload() 都留在页面，写动作的最后一道许可在客户端。
   function wireEvents() {
     root.addEventListener('click', (event) => {
+    const benchButton = event.target.closest('button[data-bench]');
+    if (benchButton) {
+      toggleHelp(false);
+      workbench.handle(benchButton);
+      return;
+    }
     const stopButton = event.target.closest('[data-stop-select]');
     if (stopButton && root.contains(stopButton) && !view?.busy) {
       goToStop(Number(stopButton.dataset.stopIndex));
@@ -1392,16 +1531,7 @@ body { margin: 0; }
       performWrite(
         () => client.editLevel({ role, slot, level: null }),
         `[data-route-level="${css(slot)}"]`, `[data-stop-select="${css(role)}"]`,
-        `已清除 ${slot} 的失效档位。请重新生成代理。`,
-      );
-      return;
-    }
-    if (action === 'sync') {
-      // 未绑定等许可裁决都在客户端：页面直接委托 client.sync()，只做许可映射、渲染与播报。
-      performWrite(
-        () => client.sync(),
-        '[data-action="sync"]', null,
-        (result) => `已生成 ${result.result.generated} 份代理；写入 ${result.result.written.length}，移除 ${result.result.removed.length}。请新建会话。`,
+        `${slot} 已恢复默认档位。`,
       );
       return;
     }
@@ -1410,11 +1540,12 @@ body { margin: 0; }
     if (!role) return;
     const addSelector = `[data-add-select="${role.role}"]`;
     const selected = q(addSelector)?.value;
-    if (!selected || !availableSlots(role).some((slot) => slot.id === selected)) return;
+    const choice = selections.get(role.role);
+    if (!selected || choice?.id !== selected || !availableSlots(role).some((slot) => slot.id === selected && slot.model === choice.model)) return;
     performWrite(
       () => saveRole(role, [...routeIds(role), selected]),
       addSelector, `[data-stop-select="${role.role}"]`,
-      `${role.title}的模型顺序已保存。请重新生成代理。`,
+      `${role.title}的模型顺序已保存。`,
     );
   });
 
@@ -1438,7 +1569,7 @@ body { margin: 0; }
       performWrite(
         () => saveRole(role, slots.filter((id) => id !== slotId)),
         `[data-add-select="${role.role}"]`, `[data-stop-select="${role.role}"]`,
-        `${role.title}的模型顺序已保存。请重新生成代理。`,
+        `${role.title}的模型顺序已保存。`,
       );
       return;
     }
@@ -1451,11 +1582,18 @@ body { margin: 0; }
     performWrite(
       () => saveRole(role, slots),
       focusSelector, `[data-stop-select="${role.role}"]`,
-      `${role.title}的模型顺序已保存。请重新生成代理。`,
+      `${role.title}的模型顺序已保存。`,
     );
   });
 
   root.addEventListener('change', (event) => {
+    const picker = event.target.closest('[data-add-select]');
+    if (picker && !view?.busy && view?.canWrite) {
+      const slot = state.slots.find((item) => item.id === picker.value);
+      if (slot) selections.set(picker.dataset.addSelect, { id: slot.id, model: slot.model });
+      q('[data-action="add"]').disabled = !slot;
+      return;
+    }
     const select = event.target.closest('select[data-route-level]');
     if (!select || !root.contains(select) || view?.busy || !view?.canWrite || !state || !select.value) return;
     const role = getRole(select.dataset.role);
@@ -1466,7 +1604,7 @@ body { margin: 0; }
     performWrite(async () => {
       announce(`正在保存${setting}…`);
       return client.editLevel({ role: role.role, slot, level });
-    }, `[data-route-level="${css(slot)}"]`, `[data-stop-select="${role.role}"]`, `${setting}已设为 ${level}。请重新生成代理。`);
+    }, `[data-route-level="${css(slot)}"]`, `[data-stop-select="${role.role}"]`, `${setting}已设为 ${level}。`);
   });
 
   root.addEventListener('dragstart', (event) => {
@@ -1539,7 +1677,7 @@ body { margin: 0; }
       performWrite(
         () => saveRole(role, slots.filter((id) => id !== current.slotId)),
         `[data-add-select="${role.role}"]`, `[data-stop-select="${role.role}"]`,
-        `${role.title}的模型顺序已保存。请重新生成代理。`,
+        `${role.title}的模型顺序已保存。`,
       );
       return;
     }
@@ -1553,7 +1691,7 @@ body { margin: 0; }
     performWrite(
       () => saveRole(role, remaining),
       focusSelector, `[data-stop-select="${role.role}"]`,
-      `${role.title}的模型顺序已保存。请重新生成代理。`,
+      `${role.title}的模型顺序已保存。`,
     );
   });
 
@@ -1628,7 +1766,9 @@ body { margin: 0; }
       renderStopNav();
       updateNavigation();
       renderTimeline();
-      const { createPanelClient, createRealClock, createSessionStorageAdapter } = await import('/panel-client.mjs');
+      const [api, views] = await Promise.all([import('/panel-client.mjs'), import('/workbench.mjs')]);
+      const { createPanelClient, createRealClock, createSessionStorageAdapter } = api;
+      benchViews = views;
       client = createPanelClient({
         roleIds: roleScenes.map((scene) => scene.id),
         fetchImpl: (...args) => window.fetch(...args),
@@ -1639,11 +1779,18 @@ body { margin: 0; }
         },
         onChange: applyView,
       });
+      workbench = benchViews.createWorkbench({
+        root, client, render, reportFailure, announce,
+        select(id) {
+          goToStop(stops.findIndex((stop) => stop.id === id));
+          if (matchMedia('(max-width: 920px)').matches) q('.dt-model-panel').scrollIntoView({ block: 'start' });
+        },
+      });
       wireEvents();
       void runLoad();
     } catch (error) {
       q('[data-action="refresh"]').disabled = true;
-      announce(`面板客户端未加载：${error.message}；请从实际 URL 重新进入面板。`, true);
+      announce(`面板客户端未加载：${error.message}。`, true);
       console.error('面板客户端未加载', error);
     }
   })();

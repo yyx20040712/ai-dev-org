@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "feature",
   "title": "按需特性开发",
-  "description": "正式按计划派工时先审核计划，取得实施授权后实现；实现后按风险决定是否独立审核。此模板只预览顺序，不执行派工或验收。",
+  "description": "按目标选起止步骤。只要方案可止于规划；已有实现可直接审核。排练不派工，截取步骤不免除前置条件。",
   "steps": [
     {
       "id": "research",
@@ -10,7 +10,7 @@
       "dependsOn": [],
       "optional": true,
       "when": "需求、代码现状或外部资料缺少必要事实",
-      "acceptance": "返回与决策相关的事实、来源和不确定项"
+      "acceptance": "返回影响决策的事实、来源和未决项；有争议时给出能区分假设的证据"
     },
     {
       "id": "plan",
@@ -18,23 +18,23 @@
       "dependsOn": ["research"],
       "optional": true,
       "when": "存在实质方案取舍、跨模块影响或较高回归风险",
-      "acceptance": "推荐包含实施顺序、影响文件、验证方式和主要风险"
+      "acceptance": "说明推荐依据、实施顺序、影响文件、验收条件和主要风险；异议交主控裁决"
     },
     {
       "id": "plan-review",
       "role": "plan_reviewer",
       "dependsOn": ["plan"],
       "optional": true,
-      "when": "将依据当前版计划正式派工，或计划有实质修订需要复核",
-      "acceptance": "检查前提、范围、兼容和验收条件；派工前处理阻断发现、补足必要资料并澄清关键问题。审核通过不等于取得实施授权"
+      "when": "正式按计划派工前，或计划实质修订后需复核新版",
+      "acceptance": "核对当前版方向、前提、范围、兼容和验收条件。缺关键证据或澄清报 BLOCKED；确证阻断问题才报 FAIL；必要检查完成且无阻断报 PASS，不授予实施权限"
     },
     {
       "id": "implement",
       "role": "executor",
       "dependsOn": ["plan-review"],
       "optional": false,
-      "when": "范围已明确且已取得实施授权；按计划派工时，当前版计划的阻断项已处理",
-      "acceptance": "代码、测试和最终 diff 已检查，受影响的活文档已同步，实际结果和未解决事项已返回"
+      "when": "范围明确且另有实施授权；正式按计划派工还须当前版计划经规划审核 PASS",
+      "acceptance": "检查代码、测试和最终 diff，同步受影响的活文档，报告实际结果、偏差和未决项"
     },
     {
       "id": "review",
@@ -42,7 +42,7 @@
       "dependsOn": ["implement"],
       "optional": true,
       "when": "高风险逻辑、安全或数据迁移、争议结论，或用户明确要求",
-      "acceptance": "对照已同意的基线核对实际 diff、测试与产物，区分开放问题、带证据的发现和实际检查；由主控最终验收"
+      "acceptance": "对照基线核验实际 diff、测试与产物。缺关键证据报 BLOCKED；确证阻断性缺陷才报 FAIL；必要检查完成且无阻断报 PASS。合理偏差说明依据，不列为缺陷，由主控最终验收"
     }
   ]
 }

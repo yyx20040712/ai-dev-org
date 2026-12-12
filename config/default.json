@@ -1,12 +1,12 @@
 {
-  "schemaVersion": 1,
-  "slots": {},
+  "schemaVersion": 2,
+  "models": {},
   "roles": {
-    "research": { "slots": [] },
-    "planner": { "slots": [] },
-    "plan_reviewer": { "slots": [] },
-    "executor": { "slots": [] },
-    "implementation_reviewer": { "slots": [] },
-    "vision": { "slots": [] }
+    "research": [],
+    "planner": [],
+    "plan_reviewer": [],
+    "executor": [],
+    "implementation_reviewer": [],
+    "vision": []
   }
 }

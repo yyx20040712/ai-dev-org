@@ -203,7 +203,7 @@ export async function probePort(port) {
   };
 }
 
-function writePrivate(file, value) {
+export function writePrivate(file, value) {
   const directory = path.dirname(file);
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const temporary = path.join(directory, `.${path.basename(file)}.${process.pid}.tmp`);

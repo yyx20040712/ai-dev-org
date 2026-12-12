@@ -25,21 +25,9 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function parseArgs(args, env) {
   const positionalPort = /^\d+$/.test(args[0] ?? '') ? args.shift() : undefined;
   const port = positionalPort ?? (env.TROUPE_PANEL_PORT || DEFAULT_PANEL_PORT);
-  let design = env.TROUPE_PANEL_DESIGN || 'editorial';
-  let noBrowser = env.DT_PANEL_NOBROWSER === '1';
-  let designSpecified = false;
-  for (let index = 0; index < args.length; index += 1) {
-    if (args[index] === '--no-browser') noBrowser = true;
-    else if (args[index] === '--design' && !designSpecified && args[index + 1] && !args[index + 1].startsWith('-')) {
-      design = args[++index];
-      designSpecified = true;
-    } else throw new Error('用法：start [端口] [--design editorial|instrument|blueprint] [--no-browser]');
-  }
-  if (!['editorial', 'instrument', 'blueprint'].includes(design)) {
-    throw new Error(`DevTroupe 面板风格无效：${design}（可选 editorial、instrument、blueprint）`);
-  }
+  if (args.length > 1 || (args.length && args[0] !== '--no-browser')) throw new Error('用法：start [端口] [--no-browser]');
   if (!/^\d+$/.test(String(port)) || Number(port) > 65535) throw new Error('端口无效');
-  return { port: Number(port), design, noBrowser };
+  return { port: Number(port), noBrowser: args[0] === '--no-browser' || env.DT_PANEL_NOBROWSER === '1' };
 }
 
 function executable(command, env) {
@@ -118,23 +106,45 @@ function sharedTarget(panel, local) {
 
 const stateReady = (panel) => panel.stateStatus === 200 && typeof panel.state?.configPath === 'string'
   && Array.isArray(panel.state.slots) && Array.isArray(panel.state.roles);
-const healthy = (panel) => stateReady(panel) && panel.identity.sourceStatus === 'ready';
+const snapshotPath = () => path.join(runtimeRoot(), 'model-catalog.json');
+const noSession = source => source.kind === 'host' && source.path === null && !source.personalExplicit;
 
-// Why a panel that already shares a target cannot be opened instead of starting one.
-function reuseBlocker(panel, { expected, targets }) {
-  if (panel.legacy) return '它是旧版面板，不报告自己写入的目标';
-  if (!stateReady(panel)) return '它的状态读取失败';
-  if (panel.identity.sourceStatus !== 'ready') return `它的模型档位来源不可用（${panel.identity.sourceReason ?? '原因未知'}）`;
-  if (panel.identity.version !== expected.version || panel.identity.build !== expected.build) return '它的构建与当前不同';
-  if (panel.identity.configKey !== targets.config || panel.identity.agentsKey !== targets.agents) return '它写入的配置或代理目录与当前不完全相同';
-  return null;
+// A missing session is not the same as an explicit source that failed inspection.
+function coldSource(source) {
+  if (!noSession(source)) return source;
+  const file = snapshotPath();
+  return fs.existsSync(file) ? { kind: 'snapshot', path: file } : source;
 }
 
-// With a usable source an instance of the same identity is opened. Without one, a
-// launcher may only open a healthy instance of the same build that edits exactly
-// this config file and this agents directory.
-function reusable(panel, { expected, ready, targets }) {
-  return ready ? healthy(panel) && samePanelIdentity(panel.identity, expected) : reuseBlocker(panel, { expected, targets }) === null;
+// Only a launcher without a source may borrow a healthy panel. A read-only
+// instance must match the exact source, including its current failure, as well.
+function reuseBlocker(panel, { expected, targets, source }) {
+  if (panel.legacy) return '它是旧版面板，不报告自己写入的目标';
+  if (!stateReady(panel)) return '它的状态读取失败';
+  const { identity, state } = panel;
+  if (identity.version !== expected.version || identity.build !== expected.build) return '它的构建与当前不同';
+  if (identity.configKey !== targets.config || identity.agentsKey !== targets.agents) return '它写入的配置或代理目录与当前不完全相同';
+  const exact = samePanelIdentity(identity, expected) && identity.sourceStatus === expected.sourceStatus;
+  if (identity.sourceStatus === 'ready' && state.capability?.status === 'ready') {
+    return exact || noSession(source) ? null : '它的模型档位来源与当前不同';
+  }
+  if (exact && identity.sourceStatus === 'unavailable' && identity.sourceReason === expected.sourceReason
+    && state.capability?.status === 'unavailable' && state.capability.reason === expected.sourceReason
+    && state.capability.source === source.kind) return null;
+  return `它的模型档位来源不可用（${identity.sourceReason ?? '原因未知'}）`;
+}
+
+function launchContext(local, panels) {
+  const requested = capabilitySource();
+  const describe = source => ({
+    source, targets: local.targets,
+    expected: panelLaunchIdentity({ source, configPath: local.configPath, agentsDir: local.agentsDir }),
+  });
+  const context = describe(requested);
+  // Do not even inspect an old snapshot before considering a running instance.
+  if (!noSession(requested) || panels.some(panel => !reuseBlocker(panel, context))) return context;
+  const cold = coldSource(requested);
+  return cold === requested ? context : describe(cold);
 }
 
 const sharingPanels = (panels, local) => panels
@@ -142,10 +152,14 @@ const sharingPanels = (panels, local) => panels
 
 // One classification for the initial scan and for the re-scan after EADDRINUSE:
 // find the instance that may be reopened, or name the panels that block the targets.
-async function surveyLaunchTargets({ preferred, local, context }) {
+async function surveyLaunchTargets({ preferred, local }) {
   const { live, panels, unverified } = await survey({ preferred });
+  const context = launchContext(local, panels); // also validates the configuration before classifying conflicts
+  assertAnswering(unverified, local);
   const sharing = sharingPanels(panels, local);
-  return { live, panels, unverified, sharing, found: sharing.find(({ panel }) => reusable(panel, context)) };
+  const found = sharing.find(({ panel }) => !reuseBlocker(panel, context));
+  if (!found && sharing.length) throw conflictError(sharing, live, context);
+  return { found, context };
 }
 
 // One writer per target: a panel already using the config file or the agents
@@ -177,11 +191,11 @@ function assertAnswering(unverified, local) {
     + '它只监听本机回环地址，端口释放后记录会自动清理。'), { code: 'PANEL_UNANSWERED' });
 }
 
-// A ZCode session just saw a healthy host source: persist the sanitized level map in
-// the shape a desktop launcher can feed back via TROUPE_MODEL_CATALOG. Best effort —
-// a failed write only means the next desktop cold start keeps its current guidance.
-function persistCatalogSnapshot(inspection) {
-  try { writeCatalogSnapshot(inspection, path.join(runtimeRoot(), 'model-catalog.json')); }
+// Called under the launch lock only after a successful start or confirmed reuse.
+// Reinspect the live host: if it has since gone away, retain the previous snapshot.
+function persistCatalogSnapshot(source, expected) {
+  if (source.kind !== 'host' || !source.path || expected.sourceStatus !== 'ready') return;
+  try { writeCatalogSnapshot(inspectCapabilities(source), snapshotPath()); }
   catch { /* derived data only; this launch stays valid without it */ }
 }
 
@@ -217,10 +231,11 @@ function startBackground(port, options, log) {
   });
 }
 
-async function startReady(port, options, expected, log) {
+async function startReady(port, options, log) {
   const actual = await startBackground(port, options, log);
   const probe = await probePort(actual);
-  if (probe.panel && samePanelIdentity(probe.identity, expected) && stateReady(probe)) return actual;
+  if (probe.identity?.instanceId === options.managed.instanceId && samePanelIdentity(probe.identity, options.expected)
+    && stateReady(probe)) return actual;
   // Not usable for this launcher: do not leave it registered and running on its own.
   // The credential goes only to a service that says it is that very instance.
   if (probe.identity?.instanceId === options.managed.instanceId) {
@@ -229,43 +244,30 @@ async function startReady(port, options, expected, log) {
   throw new Error(`面板未通过就绪检查：${baseUrl(actual)}；请检查日志：${log}`);
 }
 
-async function startInstance({ port, source, local, context, log }) {
-  const managed = { instanceId: randomBytes(16).toString('hex'), token: randomBytes(32).toString('hex') };
-  const options = { expected: context.expected, source, configPath: local.configPath, agentsDir: local.agentsDir, managed };
-  try {
-    // The bind itself decides whether the requested port is free; no pre-probe runs
-    // between the survey and this bind.
-    return { port: await startReady(port, options, context.expected, log), reused: false };
-  } catch (error) {
-    if (error.code !== 'EADDRINUSE') throw error;
-    // A panel took the requested port after the survey: classify it exactly the way
-    // the initial scan would have, before falling back to another port.
-    const { live, sharing, found } = await surveyLaunchTargets({ preferred: port, local, context });
-    if (found) return { port: found.panel.port, reused: true };
-    if (sharing.length) throw conflictError(sharing, live, context);
-    return { port: await startReady(0, options, context.expected, log), reused: false };
-  }
-}
+const managedInstance = () => ({ instanceId: randomBytes(16).toString('hex'), token: randomBytes(32).toString('hex') });
 
-// Find the one panel allowed to write these targets, or start it. Everything between
-// the look and the start happens under the per-user launch lock.
-async function launch({ port, log, env = process.env }) {
-  const source = capabilitySource(env);
-  const inspection = inspectCapabilities(source);
-  const ready = inspection.status === 'ready';
-  if (ready) persistCatalogSnapshot(inspection);
-  const local = localTargets();
-  // Structural config errors surface here, before any port or existing panel is considered.
-  const expected = panelLaunchIdentity({ source, configPath: local.configPath, agentsDir: local.agentsDir });
-  const context = { expected, ready, targets: local.targets };
+async function launch({ port, log }) {
   return withLock(lockPath('launch'), async () => {
-    const { live, sharing, unverified, found } = await surveyLaunchTargets({ preferred: port, local, context });
-    if (found) return { port: found.panel.port, reused: true };
-    // A missing capability source no longer blocks startup: the page always opens and
-    // reports the unavailable source as a read-only state. Target conflicts still do.
-    assertAnswering(unverified, local);
-    if (sharing.length) throw conflictError(sharing, live, context);
-    return startInstance({ port, source, local, context, log });
+    const local = localTargets();
+    let bindPort = port;
+    for (;;) {
+      const { found, context: { source, expected } } = await surveyLaunchTargets({ preferred: port, local });
+      let actual = found?.panel.port;
+      if (!found) {
+        const options = { expected, source, configPath: local.configPath, agentsDir: local.agentsDir, managed: managedInstance() };
+        try {
+          actual = await startReady(bindPort, options, log);
+        } catch (error) {
+          if (error.code !== 'EADDRINUSE' || bindPort === 0) throw error;
+          // A panel may have taken the preferred port since the survey. Classify
+          // it under the same rules before trying an OS-assigned port once.
+          bindPort = 0;
+          continue;
+        }
+      }
+      persistCatalogSnapshot(source, expected);
+      return { port: actual, reused: Boolean(found) };
+    }
   }, LAUNCH_LOCK);
 }
 
@@ -336,11 +338,11 @@ async function serve(port) {
 
 async function main(args) {
   if (args[0] === '--serve') return serve(args[1]);
-  const { port, design, noBrowser } = parseArgs(args, process.env);
+  const { port, noBrowser } = parseArgs(args, process.env);
   const opener = noBrowser ? null : getOpener(process.env);
   const log = path.resolve(process.env.TROUPE_PANEL_LOG || path.join(os.tmpdir(), 'dev-troupe-panel.log'));
   const result = await launch({ port, log });
-  const url = `${baseUrl(result.port)}${design === 'editorial' ? '' : `/?design=${design}`}`;
+  const url = baseUrl(result.port);
   console.log(`DevTroupe 面板${result.reused ? '已复用' : '已启动'}：${url}`);
   if (opener) {
     const opened = spawnSync(opener.file, [...opener.args, url], { stdio: 'ignore', windowsHide: true });
@@ -354,11 +356,11 @@ async function main(args) {
 // known ports without a record; stop credentials never appear here.
 export async function panelStatus({ configPath, agentsDir } = {}) {
   const local = localTargets({ configPath, agentsDir });
-  let expected = null;
-  try {
-    expected = panelLaunchIdentity({ source: capabilitySource(), configPath: local.configPath, agentsDir: local.agentsDir });
-  } catch { /* an unusable config is reported by the instance's own state, not here */ }
   const { live, panels, unverified } = await survey({ preferred: preferredPort(process.env) });
+  let context;
+  try {
+    context = launchContext(local, panels);
+  } catch { /* an unusable config is reported by the instance's own state, not here */ }
   const registered = new Set(live.map(({ panel }) => panel.port));
   const oldestFirst = (left, right) => left.record.startedAt.localeCompare(right.record.startedAt)
     || left.record.instanceId.localeCompare(right.record.instanceId);
@@ -375,7 +377,7 @@ export async function panelStatus({ configPath, agentsDir } = {}) {
         state: stateReady(panel) ? 'ready' : 'error',
         configKey: record.configKey,
         agentsKey: record.agentsKey,
-        relation: expected && samePanelIdentity(panel.identity, expected) ? 'same' : sharedTarget(panel, local) ? 'shared' : 'other',
+        relation: context && !reuseBlocker(panel, context) ? 'same' : sharedTarget(panel, local) ? 'shared' : 'other',
       })),
       // Listed last: a refusal names them, so status must show what it is talking about.
       ...unverified.map(({ record }) => ({
@@ -464,11 +466,10 @@ export async function startForegroundPanel({ port = DEFAULT_PANEL_PORT, configPa
   const local = localTargets({ configPath, agentsDir });
   return withLock(lockPath('launch'), async () => {
     await assertPanelTargetsFree({ ...local, port: Number(port) || preferredPort(process.env) });
-    const source = capabilitySource();
-    persistCatalogSnapshot(inspectCapabilities(source));
+    const source = coldSource(capabilitySource());
     const options = { configPath: local.configPath, agentsDir: local.agentsDir, source, capabilities };
     const expectedIdentity = panelLaunchIdentity(options);
-    const managed = { instanceId: randomBytes(16).toString('hex'), token: randomBytes(32).toString('hex') };
+    const managed = managedInstance();
     const server = await startPanel({ ...options, port, managed, expectedIdentity });
     const stop = () => server.stopPanel();
     const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
@@ -486,6 +487,7 @@ export async function startForegroundPanel({ port = DEFAULT_PANEL_PORT, configPa
       for (const signal of signals) process.off(signal, stop);
       process.off('exit', release);
     });
+    if (capabilities === undefined) persistCatalogSnapshot(source, expectedIdentity);
     return server;
   }, LAUNCH_LOCK);
 }

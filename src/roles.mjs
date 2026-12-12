@@ -1,63 +1,18 @@
-import { isLevelToken, loadCapabilities } from './capabilities.mjs';
+import { inspectCapabilities, isLevelToken } from './capabilities.mjs';
 import { fail } from './errors.mjs';
 
-export const AUTO_LEVEL = 'auto';
-// A route without a stored level asks for this. It is written only when the
-// model is unknown or known to support it; otherwise the route stays unset.
 export const DEFAULT_LEVEL = 'high';
 
-const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
-
-// Legacy shape accepted for the role-wide `level` of 7.3.0 and earlier only.
-export function isRequestedLevel(value) {
-  return value === AUTO_LEVEL || isLevelToken(value);
-}
-
-// slotLevels entries are the only level setting. 7.3.0 and earlier also stored a
-// role-wide `level` and an `auto` slot value; they stay readable and are never
-// rewritten by a save: a concrete role level applies to the routed slots that have
-// no entry of their own (an `auto` slot never inherits it) and `auto` means
-// unselected. Input is never mutated; invalid values pass through for validation.
-export function migrateRouteLevels(roles) {
-  if (!isObject(roles)) return roles;
-  const migrated = new Map();
-  for (const [role, raw] of Object.entries(roles)) {
-    if (!isObject(raw)) {
-      migrated.set(role, raw);
-      continue;
-    }
-    const roleLevel = isLevelToken(raw.level) ? raw.level : undefined;
-    const stored = isObject(raw.slotLevels) ? raw.slotLevels : null;
-    const entries = [];
-    if (stored) {
-      for (const [slot, value] of Object.entries(stored)) {
-        if (value !== AUTO_LEVEL && value !== null) entries.push([slot, value]);
-      }
-    }
-    if (roleLevel !== undefined) {
-      for (const slot of Array.isArray(raw.slots) ? raw.slots : []) {
-        if (!Object.hasOwn(stored ?? {}, slot)) entries.push([slot, roleLevel]);
-      }
-    }
-    const next = { ...raw };
-    delete next.level;
-    if (stored || entries.length) next.slotLevels = Object.fromEntries(entries);
-    migrated.set(role, next);
-  }
-  return Object.fromEntries(migrated);
-}
-
 export function levelConflictMessage(role, slotId, model, requestedLevel, levels) {
-  return `角色 ${role} 槽位 ${slotId}（${model}）不支持档位 ${requestedLevel}；可选：${levels.join(', ') || '无'}`;
+  return `角色 ${role} 模型 ${slotId}（${model}）不支持档位 ${requestedLevel}；可选：${levels.join(', ') || '无'}`;
 }
 
-// roleConfig must be in route form (migrateRouteLevels): only slotLevels is read.
-// With allowLevelConflicts a selected level the model does not offer is reported as
-// a conflict instead of failing; invalid tokens and everything else still fail.
-export function resolveRouteLevel(role, roleConfig, slotId, model, capabilities = loadCapabilities(), { allowLevelConflicts = false } = {}) {
-  const has = Object.hasOwn(roleConfig.slotLevels ?? {}, slotId);
-  const selected = has ? roleConfig.slotLevels[slotId] : undefined;
-  if (has && !isLevelToken(selected)) fail(`角色 ${role} 槽位 ${slotId} 的 level 无效`, 'INVALID_CONFIG');
+export function resolveRouteLevel(role, binding, model, capabilities = inspectCapabilities().capabilities, { allowLevelConflicts = false } = {}) {
+  assertRole(role);
+  const { model: slotId, level: selected } = binding;
+  if (Object.hasOwn(binding, 'level') && !isLevelToken(selected)) {
+    fail(`角色 ${role} 模型 ${slotId} 的 level 无效`, 'INVALID_CONFIG');
+  }
   const requestedLevel = selected ?? DEFAULT_LEVEL;
   const capability = typeof model === 'string' && Object.hasOwn(capabilities, model) ? capabilities[model] : undefined;
   const levels = capability ? [...capability.levels] : null;
@@ -144,11 +99,6 @@ export const ROLE_DEFS = Object.freeze({
 export const ROLE_NAMES = Object.freeze(Object.keys(ROLE_DEFS));
 
 export function assertRole(role) {
-  if (role === 'reviewer') return 'implementation_reviewer';
-  if (!ROLE_NAMES.includes(role)) {
-    const error = new Error(`未知角色：${role || '(未提供)'}；可选：${ROLE_NAMES.join(', ')}`);
-    error.code = 'UNKNOWN_ROLE';
-    throw error;
-  }
+  if (!ROLE_NAMES.includes(role)) fail(`未知角色：${role || '(未提供)'}；可选：${ROLE_NAMES.join(', ')}`, 'UNKNOWN_ROLE');
   return role;
 }

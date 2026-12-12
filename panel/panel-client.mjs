@@ -17,7 +17,9 @@ const CONFIRM_BUDGET_MS = 3000;
 export const EXPECTED_ID_KEY = 'dev-troupe-panel-expected-instance';
 
 const FROZEN_PHASES = ['stopping', 'closed', 'unconfirmed', 'rejected'];
-const WRITE_ACTIONS = { order: '顺序保存', level: '档位保存', sync: '代理同步' };
+const WRITE_ACTIONS = {
+  order: '顺序保存', level: '档位保存', model: '模型编辑', preset: '组合编辑', migrate: '配置迁移', sync: '代理同步',
+};
 
 const isText = (value) => typeof value === 'string' && value !== '';
 const isObjectBody = (candidate) => Boolean(candidate) && typeof candidate === 'object' && !Array.isArray(candidate);
@@ -38,48 +40,42 @@ function isPanelIdentityBody(data) {
   return isObjectBody(data) && isText(data.instanceId) && isText(data.version) && isText(data.build);
 }
 
-// 纯结构校验（不变量：页面会解引用或遍历的每个字段路径，存在但腐化即整体无效；服务端
-// 契约允许缺省或 null 的路径——slot.label/multimodal、slot.levels、inactiveLevelConflicts——
-// 缺省与 null 保持兼容，不算腐化）。岗位集合由工厂固化的 roleIds 决定（六个不同的岗位 ID，
-// 不含 slots 导航项），允许空路线、levels:null 与既有 levelStatus。slots/roles/routes/
-// inactiveLevelConflicts 的每个成员连同页面实际读取的字段（label、multimodal、levels、
-// slotLevels 键值、conflict 的 slot/requestedLevel）都必须结构完整，全部通过且六岗齐全
-// 才有效——页面会遍历整个数组渲染，单个成员畸形即整体无效，报结构错误而非抛出丢 status。
+const strings = (value) => Array.isArray(value) && value.every((item) => typeof item === 'string');
+const count = (value) => Number.isSafeInteger(value) && value >= 0;
+const profileStatus = (value) => ['synced', 'missing', 'changed', 'unowned', 'conflict'].includes(value);
+const modelValid = (entry) => isObjectBody(entry) && isText(entry.model)
+  && (entry.levels === null || strings(entry.levels));
+const routeValid = (route) => modelValid(route) && isText(route.slot)
+  && typeof route.label === 'string' && typeof route.multimodal === 'boolean' && isText(route.requestedLevel)
+  && (route.levelStatus === 'unavailable'
+    ? route.agent === null && route.level === null && route.profileStatus === 'unavailable'
+    : isText(route.agent) && (route.level === null || isText(route.level)) && profileStatus(route.profileStatus)
+      && ['explicit', 'unverified', 'default', 'unset', 'conflict'].includes(route.levelStatus));
+const syncResultValid = (value) => isObjectBody(value) && count(value.generated)
+  && strings(value.written) && strings(value.removed);
+const previewValid = (value) => syncResultValid(value) && count(value.unchanged)
+  && isObjectBody(value.profiles) && Object.values(value.profiles).every(profileStatus)
+  && strings(value.issues) && isText(value.revision) && typeof value.manifestChanged === 'boolean';
+
+// 整体核对页面会读取的结构，缺任一岗位或数组成员畸形都不采纳；允许空路由、
+// 未知档位（null）、空组合和待确认迁移。模型与组合的业务约束由服务端验证。
 export function validateState(candidate, roleIds) {
-  const optionalString = (value) => value === undefined || typeof value === 'string';
-  const optionalBoolean = (value) => value === undefined || typeof value === 'boolean';
-  const levelsValid = (levels) => levels === undefined || levels === null
-    || (Array.isArray(levels) && levels.every((level) => typeof level === 'string'));
-  const routeValid = (route) => isObjectBody(route)
-    && typeof route.slot === 'string' && typeof route.agent === 'string' && typeof route.model === 'string'
-    && typeof route.label === 'string' && typeof route.multimodal === 'boolean'
-    && typeof route.requestedLevel === 'string'
-    && (route.level === null || typeof route.level === 'string')
-    && (route.levels === null || (Array.isArray(route.levels) && route.levels.every((level) => typeof level === 'string')))
-    && ['explicit', 'unverified', 'default', 'unset', 'conflict'].includes(route.levelStatus);
-  const conflictsValid = (conflicts) => conflicts === undefined || conflicts === null
-    || (Array.isArray(conflicts) && conflicts.every((conflict) => isObjectBody(conflict)
-      && typeof conflict.slot === 'string' && typeof conflict.requestedLevel === 'string'));
-  const slotLevelsValid = (slotLevels) => isObjectBody(slotLevels)
-    && Object.values(slotLevels).every((level) => typeof level === 'string');
-  const valid = isObjectBody(candidate)
-    && typeof candidate.configPath === 'string'
-    && Array.isArray(candidate.slots)
-    && Array.isArray(candidate.roles)
-    && candidate.roles.every((entry) => isObjectBody(entry)
-      && roleIds.includes(entry.role)
-      && typeof entry.title === 'string'
-      && typeof entry.description === 'string'
-      && slotLevelsValid(entry.slotLevels)
-      && conflictsValid(entry.inactiveLevelConflicts)
-      && Array.isArray(entry.routes)
-      && entry.routes.every(routeValid))
-    && candidate.slots.every((slot) => isObjectBody(slot)
-      && typeof slot.id === 'string' && typeof slot.model === 'string'
-      && optionalString(slot.label)
-      && optionalBoolean(slot.multimodal)
-      && levelsValid(slot.levels))
-    && roleIds.every((roleId) => candidate.roles.some((entry) => entry.role === roleId));
+  const valid = isObjectBody(candidate) && isText(candidate.configPath) && typeof candidate.hasUser === 'boolean'
+    && isObjectBody(candidate.capability) && ['ready', 'unavailable'].includes(candidate.capability.status)
+    && isText(candidate.capability.source)
+    && (candidate.capability.message === null || typeof candidate.capability.message === 'string')
+    && Array.isArray(candidate.catalog) && candidate.catalog.every(modelValid)
+    && Array.isArray(candidate.slots) && candidate.slots.every((slot) => modelValid(slot) && isText(slot.id)
+      && (slot.label === undefined || typeof slot.label === 'string')
+      && (slot.multimodal === undefined || typeof slot.multimodal === 'boolean'))
+    && Array.isArray(candidate.roles) && candidate.roles.length === roleIds.length
+    && candidate.roles.every((entry) => isObjectBody(entry) && typeof entry.title === 'string'
+      && typeof entry.description === 'string' && Array.isArray(entry.routes) && entry.routes.every(routeValid))
+    && roleIds.every((roleId) => candidate.roles.some((entry) => entry.role === roleId))
+    && previewValid(candidate.preview)
+    && isObjectBody(candidate.presets) && Object.values(candidate.presets).every((preset) => isObjectBody(preset)
+      && Object.entries(preset).every(([role, ids]) => roleIds.includes(role) && strings(ids)))
+    && (candidate.migration === null || (isObjectBody(candidate.migration) && strings(candidate.migration.warnings)));
   if (!valid) throw new Error('后端返回了不完整的面板状态');
   return candidate;
 }
@@ -124,9 +120,8 @@ export function evaluateRead(received, roleIds) {
   };
 }
 
-// 分端点的写评估：order/level 必须带回完整 state（result 非必填）；sync 先验整个
-// envelope（result 必须是带 generated:number、written:array、removed:array 的对象，0 与
-// 空数组是合法结果），真实服务可没有 state；若自有 state 键存在则必须同样完整且归原实例。
+// 同步也会改变预览修订，所有写都要求刷新后的完整状态；同步额外要求有效 result。
+// 先判整包，避免以坏结果中的诱饵状态更新快照或触发实例更换。
 export function evaluateWrite(kind, received, roleIds) {
   const action = WRITE_ACTIONS[kind];
   if (!action) throw new Error(`未知的写端点：${kind}`);
@@ -136,32 +131,15 @@ export function evaluateWrite(kind, received, roleIds) {
   let structureReason = '';
   if (received.parsed && isObjectBody(received.body)) {
     const body = received.body;
-    if (kind === 'sync') {
-      const envelope = body.result;
-      const resultValid = isObjectBody(envelope)
-        && typeof envelope.generated === 'number'
-        && Array.isArray(envelope.written)
-        && Array.isArray(envelope.removed);
-      if (!resultValid) {
-        structureReason = `${action}应答缺少结果`;
-      } else {
-        result = envelope;
-        if (Object.hasOwn(body, 'state')) {
-          try {
-            state = completeState(body.state, roleIds);
-            complete = true;
-          } catch (error) {
-            structureReason = `${action}应答状态无效：${error.message}`;
-          }
-        } else {
-          complete = true; // result-only 同步保持原绑定与修订
-        }
-      }
-    } else if (!body.state) {
+    if (kind === 'sync' && !syncResultValid(body.result)) {
+      structureReason = `${action}应答缺少结果`;
+    } else if (!Object.hasOwn(body, 'state')) {
       structureReason = `${action}应答缺少状态`;
     } else {
       try {
         state = completeState(body.state, roleIds);
+        if (kind === 'migrate' && state.migration !== null) throw new Error('配置仍待迁移');
+        if (kind === 'sync') result = body.result;
         complete = true;
       } catch (error) {
         structureReason = `${action}应答状态无效：${error.message}`;
@@ -253,6 +231,7 @@ export function createPanelClient({ roleIds, fetchImpl, clock, storage, onChange
     store.remove();
   }
 
+  const writable = () => phase === 'running' && Boolean(instance) && !instanceLost && !capabilityBlocked;
   const getView = () => Object.freeze({
     state: snapshot,
     instanceId: instance?.id ?? null,
@@ -268,9 +247,9 @@ export function createPanelClient({ roleIds, fetchImpl, clock, storage, onChange
       && (instanceLost || (phase !== 'running' && phase !== 'unbound')),
     canStop: phase === 'running' && !instanceLost && Boolean(instance?.id),
     canRefresh: !FROZEN_PHASES.includes(phase),
-    // 写许可包含绑定：未绑定时投影为 false，页面与动作层不会不一致。
-    canWrite: Boolean(instance) && !instanceLost && !capabilityBlocked
-      && !['stopping', 'closed', 'unconfirmed', 'rejected', 'disconnected'].includes(phase),
+    // 迁移和普通编辑互斥，二者都必须通过绑定、来源与生命周期检查。
+    canWrite: writable() && snapshot.migration === null,
+    canMigrate: writable() && snapshot.migration !== null,
   });
   const notify = () => onChange(getView());
 
@@ -476,7 +455,8 @@ export function createPanelClient({ roleIds, fetchImpl, clock, storage, onChange
 
   async function performConfigWrite(kind, path, payload) {
     if (busy) return resultOf({ kind: 'blocked' });
-    if (!instance || !getView().canWrite) return resultOf({ kind: 'blocked' });
+    const view = getView();
+    if (!(kind === 'migrate' ? view.canMigrate : view.canWrite)) return resultOf({ kind: 'blocked' });
     acquireBusy();
     try {
       // 发 POST 前再次检查绑定与许可，身份与修订由客户端填权威值，调用者不可覆盖。
@@ -484,7 +464,7 @@ export function createPanelClient({ roleIds, fetchImpl, clock, storage, onChange
       const received = await postJson(path, body);
       const evaluation = evaluateWrite(kind, received, roles);
       if (evaluation.verdict === 'accepted') {
-        if (evaluation.state && !commitState(evaluation.state)) {
+        if (!commitState(evaluation.state)) {
           return resultOf({
             kind: 'failed', reason: '面板实例已更换', status: received.status, code: received.code,
             lost: true, settled: false, disconnected: false,
@@ -507,6 +487,11 @@ export function createPanelClient({ roleIds, fetchImpl, clock, storage, onChange
 
   const editOrder = ({ role, slots }) => performConfigWrite('order', '/api/edit/order', { role, slots });
   const editLevel = ({ role, slot, level }) => performConfigWrite('level', '/api/edit/level', { role, slot, level });
+  const editModel = ({ action, id, model, label, multimodal, roles }) => performConfigWrite('model', '/api/edit/model', {
+    action, id, model, label, multimodal, roles,
+  });
+  const editPreset = ({ action, name }) => performConfigWrite('preset', '/api/edit/preset', { action, name });
+  const migrate = () => performConfigWrite('migrate', '/api/edit/migrate', { confirm: true });
   const sync = () => performConfigWrite('sync', '/api/edit/sync', {});
 
   // 每次点击至多一次原 origin stop POST（仅 {instanceId}，不带 revision/token）；
@@ -592,6 +577,9 @@ export function createPanelClient({ roleIds, fetchImpl, clock, storage, onChange
     load,
     editOrder,
     editLevel,
+    editModel,
+    editPreset,
+    migrate,
     sync,
     stop,
     open,

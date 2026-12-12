@@ -3,17 +3,20 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadConfig, readDefaultConfig, updateUserConfig, userConfigPath } from './config.mjs';
-import { inventory } from './router.mjs';
-import { assertRole, AUTO_LEVEL, resolveRouteLevel } from './roles.mjs';
-import { capabilityMessage, capabilitySource, inspectCapabilities, isLevelToken } from './capabilities.mjs';
+import { readDefaultConfig, userConfigPath } from './config.mjs';
+import { migrateConfig } from './migration.mjs';
+import { capabilityMessage, capabilitySource, inspectCapabilities } from './capabilities.mjs';
 import { defaultAgentsDir, syncAgents } from './agents.mjs';
+import { editPanelConfig, readPanelData } from './panel-state.mjs';
 import { panelTargets, withTargetLocks } from './panel-runtime.mjs';
 
 const PLUGIN_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const PANEL_HTML = path.join(PLUGIN_ROOT, 'panel', 'index.html');
-const PANEL_CLIENT = path.join(PLUGIN_ROOT, 'panel', 'panel-client.mjs');
-const PANEL_ICON = path.join(PLUGIN_ROOT, 'panel', 'icon.png');
+const PANEL_ASSETS = [
+  ['panel-client.mjs', 'text/javascript; charset=utf-8'],
+  ['workbench.mjs', 'text/javascript; charset=utf-8'],
+  ['icon.png', 'image/png'],
+];
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 
 function readPanelBuild() {
@@ -31,14 +34,14 @@ function readPanelBuild() {
 const panelBuild = readPanelBuild();
 
 function capturePanel({ configPath, agentsDir = defaultAgentsDir(), source = capabilitySource(), capabilities: injected } = {}) {
-  // The page, its client module and the icon are captured together as fixed bytes:
-  // the build identity covers all of them, so an already running process keeps
-  // serving its own snapshot and never mixes old HTML with new JS or a new icon.
+  // Hash exactly the bytes this process serves, never mix an old page with new modules.
   const html = fs.readFileSync(PANEL_HTML);
-  const clientBytes = fs.readFileSync(PANEL_CLIENT);
-  const iconBytes = fs.readFileSync(PANEL_ICON);
+  const assets = new Map(PANEL_ASSETS.map(([file, type]) => [
+    `/${file}`, { type, bytes: fs.readFileSync(path.join(PLUGIN_ROOT, 'panel', file)) },
+  ]));
   const defaults = readDefaultConfig();
-  const build = digest(JSON.stringify([panelBuild.hashes, digest(html), digest(clientBytes), digest(iconBytes), defaults]));
+  const assetHashes = [...assets].map(([name, { bytes }]) => [name, digest(bytes)]);
+  const build = digest(JSON.stringify([panelBuild.hashes, digest(html), assetHashes, defaults]));
   const configOptions = { configPath: path.resolve(userConfigPath(configPath)), includeProject: false, defaults };
   const target = path.resolve(agentsDir);
   const targets = panelTargets({ configPath: configOptions.configPath, agentsDir: target });
@@ -53,8 +56,8 @@ function capturePanel({ configPath, agentsDir = defaultAgentsDir(), source = cap
   });
   const initial = snapshot();
   // Structural errors must not be mistaken for an occupied port.
-  panelState(configOptions, initial.capabilities);
-  return { html, clientBytes, iconBytes, configOptions, agentsDir: target, snapshot, identity, targets, initial, launchIdentity: identity(initial) };
+  readPanelData(configOptions, target, initial);
+  return { html, assets, configOptions, agentsDir: target, snapshot, identity, targets, launchIdentity: identity(initial) };
 }
 
 export function panelLaunchIdentity(options) {
@@ -99,37 +102,12 @@ function readBody(request) {
   });
 }
 
-function panelState(configOptions, capabilities) {
-  const { config, sources } = loadConfig({ ...configOptions, capabilities, allowLevelConflicts: true });
-  return {
-    configPath: sources.userPath,
-    slots: Object.entries(config.slots).map(([id, slot]) => ({ id, ...slot, levels: capabilities[slot.model]?.levels ?? null })),
-    roles: inventory(config, capabilities, { allowLevelConflicts: true }).map(({ role, title, description, routes }) => {
-      const settings = config.roles[role] ?? {};
-      const slotLevels = settings.slotLevels ?? {};
-      const inactiveLevelConflicts = [];
-      for (const slot of Object.keys(slotLevels)) {
-        if (settings.slots?.includes(slot)) continue;
-        const { levelStatus, requestedLevel } = resolveRouteLevel(role, settings, slot, config.slots[slot].model,
-          capabilities, { allowLevelConflicts: true });
-        if (levelStatus === 'conflict') inactiveLevelConflicts.push({ slot, requestedLevel });
-      }
-      return {
-        role, title, description, slotLevels, inactiveLevelConflicts,
-        routes: routes.map(({ slot, agent, model, label, multimodal, level, requestedLevel, levels, levelStatus }) => ({
-          slot, agent, model, label, multimodal, level, requestedLevel, levels, levelStatus,
-        })),
-      };
-    }),
-  };
-}
-
 function panelError(status, code, message) {
   return Object.assign(new Error(message), { status, code });
 }
 
 export function createPanelServer({ expectedIdentity, managed, ...options } = {}) {
-  const { html, clientBytes, iconBytes, configOptions, agentsDir, snapshot, identity, targets, launchIdentity } = capturePanel(options);
+  const { html, assets, configOptions, agentsDir, snapshot, identity, targets, launchIdentity } = capturePanel(options);
   if (expectedIdentity && !samePanelIdentity(launchIdentity, expectedIdentity)) {
     throw new Error('面板启动期间构建或本机配置作用域已变更，请重试');
   }
@@ -137,12 +115,12 @@ export function createPanelServer({ expectedIdentity, managed, ...options } = {}
   // state (served in /api/state and enforced on every write), never a refusal to
   // start. `initial` is captured at bind time only to freeze the launch identity.
   const instanceId = managed?.instanceId ?? randomUUID();
-  const readState = ({ capabilities, ...capability }) => {
-    const state = panelState(configOptions, capabilities);
-    return { ...state, instanceId,
-      revision: digest(JSON.stringify([instanceId, capability.revision, state])),
-      capability: { ...capability, message: capability.status === 'ready' ? null : capabilityMessage(capability) },
-    };
+  const readState = (current) => {
+    const { config, state } = readPanelData(configOptions, agentsDir, current);
+    // The state includes both the capability revision and the digest of the real
+    // manifest/profile bytes, even when two successive diffs look identical.
+    const revision = digest(JSON.stringify([instanceId, state]));
+    return { config, state: { ...state, instanceId, revision } };
   };
   let writes = Promise.resolve();
   let stopping = false;
@@ -168,31 +146,32 @@ export function createPanelServer({ expectedIdentity, managed, ...options } = {}
   const checkInstance = (body) => {
     if (body.instanceId !== instanceId) throw panelError(409, 'PANEL_INSTANCE_CHANGED', '面板实例已变更，请从启动器重新打开');
   };
-  const enqueue = (body, operation) => {
+  const enqueue = (kind, body) => {
     checkInstance(body);
     if (stopping) throw panelError(503, 'PANEL_STOPPING', '面板正在停止，请从启动器重新打开');
-    const result = writes.then(() => withTargetLocks(targets, () => {
+    const pending = writes.then(() => withTargetLocks(targets, () => {
       const current = snapshot();
       if (current.status !== 'ready') throw panelError(503, 'CAPABILITY_UNAVAILABLE', capabilityMessage(current));
-      if (body.revision !== readState(current).revision) throw panelError(409, 'PANEL_REVISION_CHANGED', '配置或模型档位已变更，请刷新后重试');
-      return operation(current);
+      const { config, state } = readState(current);
+      if (body.revision !== state.revision) throw panelError(409, 'PANEL_REVISION_CHANGED', '配置、模型能力或代理档案已变更，请刷新后重试');
+      const options = { ...configOptions, capabilities: current.capabilities };
+      let result;
+      if (kind === 'migrate') {
+        if (!state.migration || body.confirm !== true) throw new Error('需要明确确认待迁移的旧配置');
+        migrateConfig({ ...options, apply: true });
+      } else if (state.migration) {
+        throw panelError(409, 'MIGRATION_REQUIRED', '请先确认迁移旧用户配置');
+      } else if (kind === 'sync') {
+        if (!state.hasUser) throw new Error('用户配置不存在');
+        result = syncAgents({ config, agentsDir, capabilities: current.capabilities });
+      } else {
+        editPanelConfig(kind, body, config, options);
+      }
+      return { ok: true, result, state: readState(current).state };
     }));
-    writes = result.catch(() => {});
-    return result;
+    writes = pending.catch(() => {});
+    return pending;
   };
-
-  const updateRole = (body, role, edit) => enqueue(body, (current) => {
-    const { capabilities } = current;
-    const config = loadConfig({ ...configOptions, capabilities, allowLevelConflicts: true }).config;
-    const result = updateUserConfig({
-      configPath: configOptions.configPath, defaults: configOptions.defaults, capabilities, allowExistingLevelConflicts: true,
-      mutate(layer) {
-        layer.roles ??= {};
-        edit(layer.roles[role] ??= {}, config, capabilities);
-      },
-    });
-    return { ok: true, roles: result.roles[role], state: readState(current) };
-  });
 
   const server = http.createServer(async (request, response) => {
     try {
@@ -217,23 +196,14 @@ export function createPanelServer({ expectedIdentity, managed, ...options } = {}
       // different URL onto the asset, and path-joined strings differ per platform.
       // They serve the captured bytes and stay cache-free so a replaced instance never
       // ships stale assets; every other route keeps its pathname semantics.
-      const rawPath = request.url.split('?')[0];
-      if (request.method === 'GET' && rawPath === '/panel-client.mjs') {
+      const asset = assets.get(request.url.split('?')[0]);
+      if (request.method === 'GET' && asset) {
         response.writeHead(200, {
-          'Content-Type': 'text/javascript; charset=utf-8',
+          'Content-Type': asset.type,
           'Cache-Control': 'no-store',
           'X-Content-Type-Options': 'nosniff',
         });
-        response.end(clientBytes);
-        return;
-      }
-      if (request.method === 'GET' && rawPath === '/icon.png') {
-        response.writeHead(200, {
-          'Content-Type': 'image/png',
-          'Cache-Control': 'no-store',
-          'X-Content-Type-Options': 'nosniff',
-        });
-        response.end(iconBytes);
+        response.end(asset.bytes);
         return;
       }
       if (request.method === 'GET' && url.pathname === '/api/identity') {
@@ -247,7 +217,7 @@ export function createPanelServer({ expectedIdentity, managed, ...options } = {}
           json(response, 503, { error: '面板正在停止，请从启动器重新打开', code: 'PANEL_STOPPING' });
           return;
         }
-        json(response, 200, readState(snapshot()));
+        json(response, 200, readState(snapshot()).state);
         return;
       }
       if (request.method !== 'POST') {
@@ -297,56 +267,9 @@ export function createPanelServer({ expectedIdentity, managed, ...options } = {}
         shutdown();
         return;
       }
-      if (url.pathname === '/api/edit/order') {
-        const role = assertRole(body.role);
-        if (!Array.isArray(body.slots)) throw new Error('slots 必须是数组');
-        const result = await updateRole(body, role, (settings, config) => {
-          if (isLevelToken(settings.level)) {
-            const existing = config.roles[role]?.slots ?? [];
-            for (const slot of body.slots) {
-              if (typeof slot !== 'string' || existing.includes(slot) || Object.hasOwn(settings.slotLevels ?? {}, slot)) continue;
-              // In legacy files AUTO_LEVEL marks an unselected route, bypassing the old role-wide value.
-              (settings.slotLevels ??= {})[slot] = AUTO_LEVEL;
-            }
-          }
-          settings.slots = body.slots;
-        });
-        json(response, 200, result);
-        return;
-      }
-      if (url.pathname === '/api/edit/level') {
-        const role = assertRole(body.role);
-        const { slot, level } = body;
-        if (typeof slot !== 'string' || !slot) throw new Error('必须指定路由槽位');
-        if (level !== null && !isLevelToken(level)) throw new Error('无效思考档位');
-        const { state } = await updateRole(body, role, (settings, config, capabilities) => {
-          const effective = config.roles[role];
-          if (level === null) {
-            const model = config.slots[slot]?.model;
-            if (!model || !effective || resolveRouteLevel(role, effective, slot, model, capabilities,
-              { allowLevelConflicts: true }).levelStatus !== 'conflict') throw new Error('只能清除已失效的路由档位');
-            // Also masks an invalid legacy role-wide value instead of inheriting it again.
-            (settings.slotLevels ??= {})[slot] = AUTO_LEVEL;
-            return;
-          }
-          if (!effective?.slots.includes(slot)) throw new Error(`岗位 ${role} 没有该槽位路由`);
-          const model = config.slots[slot].model;
-          const levels = capabilities[model]?.levels;
-          if (!levels) throw new Error(`岗位 ${role} 槽位 ${slot}（${model}）的思考档位未知，无法保存`);
-          if (!levels.includes(level)) {
-            throw new Error(`岗位 ${role} 槽位 ${slot}（${model}）不支持档位 ${level}；可选：${levels.join(', ') || '无'}`);
-          }
-          (settings.slotLevels ??= {})[slot] = level;
-        });
-        json(response, 200, { ok: true, state });
-        return;
-      }
-      if (url.pathname === '/api/edit/sync') {
-        const result = await enqueue(body, ({ capabilities }) => {
-          const { config } = loadConfig({ ...configOptions, capabilities });
-          return syncAgents({ config, agentsDir, capabilities });
-        });
-        json(response, 200, { ok: true, result });
+      const edit = /^\/api\/edit\/(order|level|model|preset|migrate|sync)$/.exec(url.pathname);
+      if (edit) {
+        json(response, 200, await enqueue(edit[1], body));
         return;
       }
       json(response, 404, { error: '未找到该入口' });

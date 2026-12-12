@@ -3,21 +3,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readJson } from './config.mjs';
 import { TroupeError, fail } from './errors.mjs';
-import { assertRole } from './roles.mjs';
+import { ROLE_NAMES } from './roles.mjs';
 
 export const DEFAULT_WORKFLOW_DIR = fileURLToPath(new URL('../workflows/', import.meta.url));
 
 const WORKFLOW_ID = /^[a-z0-9][a-z0-9-]*$/;
 const TOP_LEVEL_FIELDS = ['schemaVersion', 'id', 'title', 'description', 'steps'];
 const STEP_FIELDS = ['id', 'role', 'dependsOn', 'optional', 'when', 'acceptance'];
-
-function workflowRole(role) {
-  return role === 'controller' ? role : assertRole(role);
-}
-
-function normalizeWorkflow(workflow) {
-  return { ...workflow, steps: workflow.steps.map((step) => ({ ...step, role: workflowRole(step.role) })) };
-}
 
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -68,12 +60,7 @@ export function validateWorkflow(workflow) {
     if (typeof step.id !== 'string' || !WORKFLOW_ID.test(step.id)) issues.push(`步骤 ${label} 的 id 无效`);
     if (ids.has(step.id)) issues.push(`重复步骤：${step.id}`);
     ids.add(step.id);
-    try {
-      workflowRole(step.role);
-    } catch (error) {
-      if (error.code !== 'UNKNOWN_ROLE') throw error;
-      issues.push(`步骤 ${label} 含未知角色：${step.role}`);
-    }
+    if (step.role !== 'controller' && !ROLE_NAMES.includes(step.role)) issues.push(`步骤 ${label} 含未知角色：${step.role}`);
     if (!Array.isArray(step.dependsOn)) issues.push(`步骤 ${label}.dependsOn 必须是数组`);
     else {
       const dependencies = new Set();
@@ -118,7 +105,7 @@ export function validateWorkflow(workflow) {
 export function assertValidWorkflow(workflow) {
   const issues = validateWorkflow(workflow);
   if (issues.length) throw new TroupeError(`工作流无效：\n- ${issues.join('\n- ')}`, 'INVALID_WORKFLOW');
-  return normalizeWorkflow(workflow);
+  return workflow;
 }
 
 export function listWorkflows(workflowDir = DEFAULT_WORKFLOW_DIR) {
@@ -136,7 +123,7 @@ export function listWorkflows(workflowDir = DEFAULT_WORKFLOW_DIR) {
     if (ids.has(workflow?.id)) issues.push(`重复工作流 id：${workflow.id}`);
     if (issues.length) throw new TroupeError(`工作流无效 ${file}：\n- ${issues.join('\n- ')}`, 'INVALID_WORKFLOW');
     ids.add(workflow.id);
-    workflows.push(normalizeWorkflow(workflow));
+    workflows.push(workflow);
   }
   return workflows.sort((left, right) => left.id.localeCompare(right.id));
 }
@@ -148,21 +135,27 @@ export function loadWorkflow(id, workflowDir = DEFAULT_WORKFLOW_DIR) {
   return workflow;
 }
 
-export function planWorkflow(workflow) {
-  const steps = topologicalSteps(assertValidWorkflow(workflow));
-  return {
-    schemaVersion: 1,
-    workflow: workflow.id,
-    currentBatch: steps[0].id,
-    batches: steps.map((step) => ({
-      id: step.id,
-      role: step.role,
-      dependsOn: [...step.dependsOn],
-      optional: step.optional,
-      when: step.when,
-      acceptance: step.acceptance,
-      status: 'pending',
-      result: null,
-    })),
-  };
+export function planWorkflow(workflow, { from, to, resolve } = {}) {
+  const ordered = topologicalSteps(assertValidWorkflow(workflow));
+  function position(id, flag) {
+    const index = ordered.findIndex((step) => step.id === id);
+    if (index < 0) fail(`${flag} 指定了未知步骤：${id}`, 'INVALID_WORKFLOW_RANGE');
+    return index;
+  }
+  const start = from === undefined ? 0 : position(from, '--from');
+  const end = to === undefined ? ordered.length - 1 : position(to, '--to');
+  if (start > end) fail(`--from ${from} 不能晚于 --to ${to}`, 'INVALID_WORKFLOW_RANGE');
+  const steps = ordered.slice(start, end + 1);
+  const included = new Set(steps.map((step) => step.id));
+  const batches = steps.map((step) => {
+    const dependsOn = step.dependsOn.filter((id) => included.has(id));
+    const batch = { ...step, dependsOn, status: 'pending', result: null };
+    // A cropped prerequisite is external, not satisfied or silently waived.
+    if (dependsOn.length !== step.dependsOn.length) {
+      batch.externalDependencies = step.dependsOn.filter((id) => !included.has(id));
+    }
+    if (resolve) batch.resolution = step.role === 'controller' ? null : resolve(step.role);
+    return batch;
+  });
+  return { schemaVersion: 1, workflow: workflow.id, currentBatch: steps[0].id, batches, remoteModelsChecked: false };
 }

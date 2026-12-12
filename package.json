@@ -1,6 +1,6 @@
 {
   "name": "dev-troupe",
-  "version": "7.5.2",
+  "version": "8.0.0",
   "private": true,
   "description": "Configure six ZCode development roles with independent plan and implementation reviews, open questions, model-specific reasoning levels, and structured results.",
   "type": "module",
@@ -10,6 +10,7 @@
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "test:panel-browser": "node scripts/check-panel-browser.mjs",
+    "test:workbench": "node scripts/check-workbench.mjs",
     "verify": "npm test && node scripts/validate-plugin.mjs"
   },
   "engines": {

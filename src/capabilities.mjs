@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fail } from './errors.mjs';
+import { writePrivate } from './panel-runtime.mjs';
 
 // Preserve the host's spelling; quoting YAML-ambiguous strings is the renderer's job.
 export function isLevelToken(value) {
@@ -12,11 +12,11 @@ export function isLevelToken(value) {
 
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const validLevels = levels => Array.isArray(levels) && levels.every(isLevelToken) && new Set(levels).size === levels.length;
-// Model IDs are opaque (including Unicode and nested namespaces), not level slugs.
-const idPart = value => value.length > 0 && !/[\s$/\p{Cc}]/u.test(value);
-function fullId(id) {
-  const parts = id.split('/');
-  return parts.length > 1 && parts.every(idPart);
+// IDs can contain Unicode and nested namespaces. The host strips surrounding
+// quotes in agent files but does not decode JSON/YAML escapes.
+export function isModelId(value) {
+  return typeof value === 'string' && !/[\s$"\\\p{Cc}\p{Cs}]/u.test(value)
+    && value.includes('/') && value.split('/').every(Boolean);
 }
 
 function readJson(file) {
@@ -25,38 +25,34 @@ function readJson(file) {
 }
 
 function readCatalog(file) {
-  const invalid = reason => fail(`TROUPE_MODEL_CATALOG：${reason}`, 'INVALID_MODEL_CATALOG');
-  let data;
-  try { data = readJson(file); } catch { invalid('文件不可读或不是有效 JSON'); }
-  if (!record(data)) invalid('顶层必须是模型映射');
-  const catalog = {};
+  const data = readJson(file);
+  if (!record(data)) throw new Error('Invalid model catalog');
   for (const [id, entry] of Object.entries(data)) {
-    if (!fullId(id) || !record(entry) || !validLevels(entry.levels)
+    if (!isModelId(id) || !record(entry) || !validLevels(entry.levels)
       || Object.keys(entry).some(key => key !== 'levels' && key !== 'defaultLevel')
       || ('defaultLevel' in entry && !entry.levels.includes(entry.defaultLevel))) {
-      invalid('需要完整 provider/model、无重复的安全 levels 数组，以及可选的数组内默认值');
+      throw new Error('Invalid model catalog entry');
     }
-    catalog[id] = entry;
   }
-  return catalog;
+  return data;
 }
 
 // Project v1 configuration, not execution eligibility. Never traverse access,
 // headers, base URLs, option maps or account state; never relay parser errors.
 // Absent stays absent: "not provided" must stay distinguishable from an explicitly
-// empty list. A strict edit source refuses provided-but-wrong types at the exact
-// fields this projection reads, so a damaged layer fails instead of losing entries.
-function providerFields(config, strict = false) {
-  if (strict && config !== undefined && !record(config)) throw new Error('Invalid provider config');
+// empty list. Reject bad types at the layer they occur in, even if overridden.
+function providerFields(config) {
+  if (config !== undefined && !record(config)) throw new Error('Invalid provider config');
   const ids = (value) => {
-    if (!strict || value === undefined) return value;
-    if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) throw new Error('Invalid model id list');
+    if (value !== undefined && (!Array.isArray(value) || value.some(item => typeof item !== 'string'))) {
+      throw new Error('Invalid model id list');
+    }
     return value;
   };
   const api = config?.api;
-  if (strict && api !== undefined && api !== null && !record(api)) throw new Error('Invalid api override');
+  if (api != null && !record(api)) throw new Error('Invalid api override');
   const apiType = api === null ? null : api?.type;
-  if (strict && apiType !== undefined && apiType !== null && typeof apiType !== 'string') throw new Error('Invalid api type');
+  if (apiType != null && typeof apiType !== 'string') throw new Error('Invalid api type');
   return {
     builtinIds: ids(config?.builtinModelIds),
     personalIds: ids(config?.personalModelIds),
@@ -64,34 +60,28 @@ function providerFields(config, strict = false) {
   };
 }
 
-function indexProviders(rows, key, strict = false) {
+function indexProviders(rows, key) {
   if (!Array.isArray(rows)) throw new Error('Invalid provider rule list');
   const out = new Map();
   for (const row of rows) {
     if (typeof row?.[key] !== 'string' || out.has(row[key])) throw new Error('Invalid provider rule');
-    if (strict && row.templateId !== undefined && typeof row.templateId !== 'string') throw new Error('Invalid template reference');
-    out.set(row[key], { templateId: row.templateId, ...providerFields(row.config, strict) });
+    if (row.templateId !== undefined && typeof row.templateId !== 'string') throw new Error('Invalid template reference');
+    out.set(row[key], { templateId: row.templateId, ...providerFields(row.config) });
   }
   return out;
 }
 
-// undefined inherits; invalid replacements clear earlier evidence. The v1 host
-// schema requires at least one value; only an offline catalog can declare []. A
-// strict edit source refuses provided-but-wrong containers instead of treating
-// them as evidence for clearing; a missing container at any layer stays inherit.
-function levelChange(config, strict = false) {
+// Missing fields inherit. An empty v1 replacement clears earlier evidence;
+// only an offline catalog can positively declare an empty level list.
+function levelChange(config) {
   for (const key of ['optionSpecs', 'reasoningLevel', 'values']) {
-    if (!record(config)) return null;
-    const next = config[key];
-    if (strict && next !== undefined && key !== 'values' && !record(next)) throw new Error('Invalid reasoning level container');
-    config = next;
     if (config === undefined) return undefined;
+    if (!record(config)) throw new Error('Invalid reasoning level container');
+    config = config[key];
   }
-  if (strict) {
-    if (!Array.isArray(config)) throw new Error('Invalid reasoning level values');
-    if (config.some(value => !isLevelToken(value))) throw new Error('Invalid reasoning level value');
-  }
-  return validLevels(config) && config.length > 0 ? config : null;
+  if (config === undefined) return undefined;
+  if (!validLevels(config)) throw new Error('Invalid reasoning level values');
+  return config.length ? config : null;
 }
 
 function hostPattern(pattern, flags) {
@@ -101,7 +91,7 @@ function hostPattern(pattern, flags) {
 
 // Same order and anchored matching as ZCode's ModelConfigRules.resolve. Only
 // the builtin file supplies regexes. Personal rules always match an exact pair.
-function projectRules(rules, builtin, strict) {
+function projectRules(rules, builtin) {
   const result = [];
   const nonempty = (value) => typeof value === 'string' && value.trim().length > 0;
   function add(rows, scope) {
@@ -109,23 +99,18 @@ function projectRules(rules, builtin, strict) {
     const exact = scope === 'template' || scope === 'provider' || scope === 'manual';
     for (const row of rows) {
       const { providerId, modelId, templateId } = row;
-      if (strict && exact && (!nonempty(modelId) || !nonempty(scope === 'template' ? templateId : providerId))) {
-        throw new Error('Invalid exact model matcher');
-      }
-      let levels = levelChange(row.config, strict);
+      let levels = levelChange(row.config);
       if (scope === 'manual' && levels === undefined) levels = null;
-      if (levels === undefined) {
-        if (strict && !exact) {
-          hostPattern(row.modelMatch, 'i');
-          if (scope === 'api' || (scope === 'site' && row.apiTypeMatch !== undefined)) hostPattern(row.apiTypeMatch);
-        }
-        continue;
-      }
       if (exact) {
+        if (!nonempty(modelId) || !nonempty(scope === 'template' ? templateId : providerId)) {
+          throw new Error('Invalid exact model matcher');
+        }
+        if (levels === undefined) continue;
         result.push({ levels, matches: (p, m, t) => m === modelId && (scope === 'template' ? t === templateId : p === providerId) });
       } else {
         const model = hostPattern(row.modelMatch, 'i');
         const api = scope === 'api' || (scope === 'site' && row.apiTypeMatch !== undefined) ? hostPattern(row.apiTypeMatch) : null;
+        if (levels === undefined) continue;
         // URLs can contain credentials. Leave the site predicate undecided.
         result.push({ levels, conditional: scope === 'site',
           matches: (_p, m, _t, a) => model.test(m) && (!api || (typeof a === 'string' && api.test(a))) });
@@ -155,86 +140,62 @@ class InspectionFailure extends Error {
   }
 }
 
-function hostLayer(file, builtin, strict = false, personalExplicit = false) {
+function hostLayer(file, builtin, personalExplicit = false) {
+  if (builtin && !file) throw new InspectionFailure('BUILTIN_CONFIG_MISSING');
   try {
-    if (file) {
-      let data;
-      try { data = readJson(file); } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
-        if (strict && (builtin || personalExplicit)) {
-          throw new InspectionFailure(builtin ? 'BUILTIN_CONFIG_NOT_FOUND' : 'PERSONAL_CONFIG_NOT_FOUND');
-        }
-      }
-      if (data !== undefined) {
-        if (data?.schemaVersion !== 1) throw new Error('Unknown provider schema');
-        const { providerConfigRules, modelConfigRules } = data.config;
-        return {
-          providers: indexProviders(providerConfigRules.providerRules, 'providerId', strict),
-          templates: builtin ? indexProviders(providerConfigRules.templateRules, 'templateId', strict) : new Map(),
-          rules: projectRules(modelConfigRules, builtin, strict),
-        };
-      }
-    } else if (builtin && strict) {
-      throw new InspectionFailure('BUILTIN_CONFIG_MISSING');
-    }
+    const data = file ? readJson(file) : undefined;
+    if (data?.schemaVersion !== 1) throw new Error('Unknown provider schema');
+    const { providerConfigRules, modelConfigRules } = data.config;
+    return {
+      providers: indexProviders(providerConfigRules.providerRules, 'providerId'),
+      templates: builtin ? indexProviders(providerConfigRules.templateRules, 'templateId') : new Map(),
+      rules: projectRules(modelConfigRules, builtin),
+    };
   } catch (error) {
-    if (error instanceof InspectionFailure) throw error;
-    if (strict) throw new InspectionFailure(builtin ? 'BUILTIN_CONFIG_INVALID' : 'PERSONAL_CONFIG_INVALID');
-    throw error;
+    if (!file || error.code === 'ENOENT') {
+      if (!builtin && !personalExplicit) return { providers: new Map(), templates: new Map(), rules: [] };
+      throw new InspectionFailure(builtin ? 'BUILTIN_CONFIG_NOT_FOUND' : 'PERSONAL_CONFIG_NOT_FOUND');
+    }
+    throw new InspectionFailure(builtin ? 'BUILTIN_CONFIG_INVALID' : 'PERSONAL_CONFIG_INVALID');
   }
-  return { providers: new Map(), templates: new Map(), rules: [] };
 }
 
 export function capabilitySource(env = process.env) {
   if (env.TROUPE_MODEL_CATALOG !== undefined) {
     return { kind: 'catalog', path: path.resolve(env.TROUPE_MODEL_CATALOG) };
   }
-  const personal = env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE || path.join(
-    env.ZCODE_DATA_BASE_DIR || os.homedir(), '.zcode', 'v2', 'provider_config.json');
+  const builtin = env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE;
+  const personal = env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE;
   return {
-    kind: 'host',
-    path: env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE ? path.resolve(env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE) : null,
-    personalPath: path.resolve(personal),
-    personalExplicit: Boolean(env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE),
+    kind: 'host', path: builtin === undefined ? null : path.resolve(builtin),
+    personalPath: path.resolve(personal ?? path.join(env.ZCODE_DATA_BASE_DIR || os.homedir(), '.zcode', 'v2', 'provider_config.json')),
+    personalExplicit: personal !== undefined,
   };
 }
 
-// The snapshot is the sanitized projection readCatalog already accepts: full model
-// IDs with safe level lists, never credentials, endpoints or host metadata. A desktop
-// launcher without a live ZCode session can feed it back via TROUPE_MODEL_CATALOG.
+// A healthy empty projection must retire stale declarations. Never serialize
+// the host descriptor, unverified IDs or anything but known level fields.
 export function writeCatalogSnapshot(snapshot, file) {
-  if (snapshot?.status !== 'ready' || snapshot.source !== 'host') return false;
-  const models = snapshot.capabilities;
-  if (!record(models) || Object.keys(models).length === 0) return false;
+  if (snapshot?.status !== 'ready' || snapshot.source !== 'host' || !record(snapshot.capabilities)) return false;
   const data = {};
-  for (const [id, entry] of Object.entries(models)) {
-    if (!fullId(id) || !record(entry) || !validLevels(entry.levels)
-      || !('defaultLevel' in entry && entry.levels.includes(entry.defaultLevel))) return false;
+  for (const [id, entry] of Object.entries(snapshot.capabilities)) {
+    if (!isModelId(id) || !record(entry) || !validLevels(entry.levels) || !entry.levels.includes(entry.defaultLevel)) return false;
     data[id] = { levels: [...entry.levels], defaultLevel: entry.defaultLevel };
   }
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const staging = `${file}.tmp`;
-  fs.writeFileSync(staging, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
-  fs.renameSync(staging, file);
+  writePrivate(file, `${JSON.stringify(data, null, 2)}\n`);
   return true;
 }
 
-function discover(source, strict = false) {
-  const env = process.env;
-  const host = source ?? {
-    path: env.ZCODE_BUILTIN_PROVIDER_CONFIG_FILE,
-    personalPath: env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE || path.join(
-      env.ZCODE_DATA_BASE_DIR || os.homedir(), '.zcode', 'v2', 'provider_config.json'),
-    personalExplicit: Boolean(env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE),
-  };
+function discover(host) {
   // The active file is selected by the host for its platform/version/endpoint.
   // A bundled release or an arbitrary cached revision is not a substitute.
-  const builtin = hostLayer(host.path, true, strict);
-  const personal = hostLayer(host.personalPath, false, strict, host.personalExplicit);
+  const builtin = hostLayer(host.path, true);
+  const personal = hostLayer(host.personalPath, false, host.personalExplicit);
   const rules = [...builtin.rules, ...personal.rules];
-  const catalog = {};
+  const capabilities = {};
+  const modelIds = [];
   for (const id of new Set([...builtin.providers.keys(), ...personal.providers.keys()])) {
-    if (!idPart(id)) continue;
+    if (id.includes('/')) continue;
     const base = builtin.providers.get(id);
     const user = personal.providers.get(id);
     // An existing builtin provider inherits its *original* template config;
@@ -243,14 +204,11 @@ function discover(source, strict = false) {
     const field = key => [user, base, template].find(layer => layer?.[key] !== undefined)?.[key];
     const templateId = user?.templateId !== undefined ? user.templateId : base?.templateId;
     const apiType = field('apiType');
-    // The strict path already refused provided-but-invalid lists at the layer they
-    // live in, so undefined here only ever means "not provided": an empty list.
-    const ids = strict
-      ? [field('builtinIds'), field('personalIds')].flatMap(list => list ?? [])
-      : [field('builtinIds'), field('personalIds')].filter(Array.isArray).flat();
-    for (const model of new Set(ids.map(id => id.trim()))) {
+    const ids = [...(field('builtinIds') ?? []), ...(field('personalIds') ?? [])];
+    for (const model of new Set(ids)) {
       const key = `${id}/${model}`;
-      if (!fullId(key)) continue;
+      if (!isModelId(key)) continue;
+      modelIds.push(key);
       let levels;
       for (const rule of rules) {
         if (!rule.matches(id, model, templateId, apiType)) continue;
@@ -260,31 +218,33 @@ function discover(source, strict = false) {
       }
       // The host's createModelCatalogPort uses the final declared value as its
       // default. Do not apply that convention to independently supplied catalogs.
-      if (levels) catalog[key] = { levels: [...levels], defaultLevel: levels.at(-1) };
+      if (levels) capabilities[key] = { levels: [...levels], defaultLevel: levels.at(-1) };
     }
   }
-  return catalog;
+  return { capabilities, modelIds };
 }
 
-function readySnapshot(source, capabilities) {
-  const digest = createHash('sha256').update(JSON.stringify(capabilities)).digest('hex');
-  return { status: 'ready', reason: null, source, revision: `sha256:${digest}`, capabilities };
+function readySnapshot(source, capabilities, modelIds = Object.keys(capabilities)) {
+  const digest = createHash('sha256').update(JSON.stringify([modelIds, capabilities])).digest('hex');
+  return { status: 'ready', reason: null, source, revision: `sha256:${digest}`, capabilities, modelIds };
 }
 
 function unavailableSnapshot(source, reason) {
-  return { status: 'unavailable', reason, source, revision: '', capabilities: {} };
+  return { status: 'unavailable', reason, source, revision: '', capabilities: {}, modelIds: [] };
 }
 
 export function inspectCapabilities(source = capabilitySource()) {
-  if (source.kind === 'catalog') {
+  if (source.kind === 'catalog' || source.kind === 'snapshot') {
     try {
-      return readySnapshot('catalog', readCatalog(source.path));
-    } catch {
-      return unavailableSnapshot('catalog', fs.existsSync(source.path) ? 'CATALOG_INVALID' : 'CATALOG_NOT_FOUND');
+      return readySnapshot(source.kind, readCatalog(source.path));
+    } catch (error) {
+      const issue = error.code === 'ENOENT' ? 'NOT_FOUND' : 'INVALID';
+      return unavailableSnapshot(source.kind, `${source.kind.toUpperCase()}_${issue}`);
     }
   }
   try {
-    return readySnapshot('host', discover(source, true));
+    const { capabilities, modelIds } = discover(source);
+    return readySnapshot('host', capabilities, modelIds);
   } catch (error) {
     return unavailableSnapshot('host', error instanceof InspectionFailure ? error.reason : 'HOST_INVALID');
   }
@@ -298,15 +258,12 @@ const unavailableReasons = {
   PERSONAL_CONFIG_INVALID: '个人模型配置不可读或格式不受支持',
   CATALOG_NOT_FOUND: 'TROUPE_MODEL_CATALOG 指定的脱敏模型目录不存在',
   CATALOG_INVALID: 'TROUPE_MODEL_CATALOG 指定的脱敏模型目录不可读或格式无效',
+  SNAPSHOT_NOT_FOUND: '本地模型档位快照已不存在；请从 ZCode 会话重新启动面板以刷新快照',
+  SNAPSHOT_INVALID: '本地模型档位快照不可读或格式无效；请从 ZCode 会话重新启动面板以刷新快照',
 };
 
 export function capabilityMessage(snapshot) {
   if (snapshot.status === 'ready') return `模型档位来源已就绪：${snapshot.source}`;
   const reason = unavailableReasons[snapshot.reason] ?? '无法解析宿主模型档位配置';
   return `模型档位来源不可用：${reason}（${snapshot.reason}）`;
-}
-
-export function loadCapabilities() {
-  if (process.env.TROUPE_MODEL_CATALOG !== undefined) return readCatalog(process.env.TROUPE_MODEL_CATALOG);
-  try { return discover(); } catch { return {}; } // Unrecognised host metadata is not evidence.
 }
