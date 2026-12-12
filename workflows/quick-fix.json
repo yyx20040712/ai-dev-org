@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "quick-fix",
   "title": "主控直接修复",
-  "description": "目标和范围明确的小改动由主控直接实现并验证，无需派岗或双审。",
+  "description": "目标和范围明确的小改动由主控直接实现并验证，无需分配子任务或执行两阶段审核。",
   "steps": [
     {
       "id": "implement",

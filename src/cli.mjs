@@ -8,7 +8,7 @@ import { panelTargets, withTargetLocks } from './panel-runtime.mjs';
 import { inventory, pickRole, routeRole } from './router.mjs';
 import { listWorkflows, loadWorkflow, planWorkflow } from './workflow.mjs';
 
-const HELP = `DevTroupe 开发剧团 · 主控做导演，六岗按需上场
+const HELP = `DevTroupe 多智能体开发协作
 
 用法：troupe <命令> [参数]
 
@@ -24,7 +24,7 @@ const HELP = `DevTroupe 开发剧团 · 主控做导演，六岗按需上场
   workflow list               列出可选工作流模板
   workflow show <id>          查看一个工作流模板
   workflow plan <id> [--resolve] [--from <步骤>] [--to <步骤>] [--json]
-                              只读排练（含起止步骤），可附本地候选，不派发
+                              只读预览工作流（含起止步骤），可列出本地候选，不派发任务
   panel [--port <端口>]        前台启动本机配置面板，不自动打开浏览器
   panel status                查看本机已登记面板实例状态
   panel stop [--instance <ID>] 停止已登记的面板实例
@@ -238,7 +238,7 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
       if (options.json) write(JSON.stringify(result, null, 2));
       else if (command === 'init') {
         write(`${result.existing ? '配置已存在，未覆盖' : '配置已创建'}：${result.configPath}`);
-        if (!result.existing) write('当前为空配置；请添加模型和岗位绑定后运行 troupe sync。');
+        if (!result.existing) write('当前为空配置；请添加模型并绑定角色后运行 troupe sync。');
       } else {
         const status = result.applied ? '已迁移用户配置' : result.changed ? '迁移预览（未写入）' : '用户配置无需迁移';
         write(`${status}：${result.configPath}`);

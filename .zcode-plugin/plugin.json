@@ -1,7 +1,7 @@
 {
   "name": "dev-troupe",
-  "version": "8.0.0",
-  "description": "ZCode 六岗开发协作：面板管理模型、路由组合与代理同步，按项目选路，支持任务排练和独立审核。",
+  "version": "8.0.1",
+  "description": "面向 ZCode 的多智能体软件开发协作插件，支持角色分配、模型路由、工作流预览与独立审核。",
   "author": {
     "name": "DevTroupe maintainer"
   },

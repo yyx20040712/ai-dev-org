@@ -23,13 +23,13 @@ function roleStatus(role) {
 function overview(state) {
   const roles = state.roles.filter((role) => role.routes.length);
   const synced = state.capability.status === 'ready' ? state.preview.unchanged : '—';
-  return `<div class="dt-board-heading"><h2>六岗总览</h2><span>用户配置</span></div>
+  return `<div class="dt-board-heading"><h2>角色总览</h2><span>用户配置</span></div>
     <div class="dt-board-metrics">
-      <div><strong>${roles.length}<small> / 6</small></strong>启用岗位</div>
+      <div><strong>${roles.length}<small> / 6</small></strong>启用角色</div>
       <div><strong>${state.slots.length}</strong>模型</div>
       <div><strong>${synced}<small> / ${routeCount(state)}</small></strong>已同步档案</div>
     </div>
-    <div class="dt-board-line dt-board-labels"><span>岗位</span><span>首选模型</span><span>档位</span><span>备选</span><span>档案</span></div>
+    <div class="dt-board-line dt-board-labels"><span>角色</span><span>首选模型</span><span>档位</span><span>备选</span><span>档案</span></div>
     ${state.roles.map((role) => {
       const first = role.routes[0];
       const status = roleStatus(role);
@@ -51,7 +51,7 @@ export function modelsView(state) {
     <div class="dt-slot-list">${state.slots.map((slot) => {
       const users = usedBy(state, slot.id);
       return `<article class="dt-slot" data-model-card="${esc(slot.id)}">
-        <div class="dt-slot-top"><strong>${esc(slot.label || slot.id)}</strong><code class="dt-slot-id">${esc(slot.id)}</code></div>
+        <div class="dt-slot-top"><strong>${esc(slot.label || slot.id)}</strong>${slot.label && slot.label !== slot.id ? `<code class="dt-slot-id">${esc(slot.id)}</code>` : ''}</div>
         <code class="dt-slot-model">${esc(slot.model)}</code>
         <p class="dt-slot-capability">${slot.multimodal ? '多模态' : '文本'} · ${esc(levelText(slot.levels))}</p>
         <div class="dt-model-actions"><span>${users.map((r) => esc(r.title)).join('、') || '未分配'}</span>
@@ -69,7 +69,7 @@ function modelFields(state, slot) {
     <div class="dt-field-pair"><label>模型别名<input name="id" required maxlength="128" pattern="[a-z0-9][a-z0-9\\-]*" value="${esc(slot?.id)}" ${slot ? 'readonly' : ''}></label>
       <label>显示名<input name="label" value="${esc(slot?.label)}"></label></div>
     <label class="dt-check"><input type="checkbox" name="multimodal" ${slot?.multimodal ? 'checked' : ''}>已确认支持图片输入</label>
-    <fieldset><legend>分配岗位</legend><div class="dt-assignments">${state.roles.map((role) => `<label class="dt-check"><input type="checkbox" name="roles" value="${esc(role.role)}" ${roles.includes(role) ? 'checked' : ''}>${esc(role.title)}</label>`).join('')}</div></fieldset>
+    <fieldset><legend>分配角色</legend><div class="dt-assignments">${state.roles.map((role) => `<label class="dt-check"><input type="checkbox" name="roles" value="${esc(role.role)}" ${roles.includes(role) ? 'checked' : ''}>${esc(role.title)}</label>`).join('')}</div></fieldset>
     <div class="dt-modal-actions"><button type="button" data-bench="cancel">取消</button><button type="submit" class="dt-primary" data-write>保存模型</button></div>
   </form>`;
 }
@@ -188,7 +188,7 @@ export function createWorkbench({ root, client, select, render, reportFailure, a
         action: slot ? 'update' : 'add', id: fields.get('id').trim(), model: fields.get('model').trim(),
         label: fields.get('label').trim(), multimodal: fields.has('multimodal'), roles: fields.getAll('roles'),
       };
-      void submit(() => client.editModel(payload), `模型 ${payload.id} 已保存 · ${payload.roles.length} 个岗位`);
+      void submit(() => client.editModel(payload), `模型 ${payload.id} 已保存 · ${payload.roles.length} 个角色`);
     };
   }
 
@@ -214,7 +214,6 @@ export function createWorkbench({ root, client, select, render, reportFailure, a
     q('[data-sync-status]').textContent = migration ? '待迁移' : !available ? '只读' : !state.hasUser ? '未配置' : preview.issues.length ? `${preview.issues.length} 项冲突`
       : preview.written.length || preview.removed.length ? `待写入 ${preview.written.length} · 移除 ${preview.removed.length}`
       : preview.manifestChanged ? '清单待更新' : '档案已同步';
-    q('[data-session-status]').textContent = available && !migration && routeCount(state) ? '会话加载未核实' : '';
     q('[data-bench="migrate"]').hidden = !migration;
     q('[data-action="sync"]').hidden = Boolean(migration);
     board.innerHTML = overview(state);

@@ -31,7 +31,7 @@ function convertRole(role, inherited, stored, warnings) {
   const { slots = [], level } = { ...inherited, ...stored };
   // An explicit null clears a legacy override; auto suppresses the role-wide level.
   const overrides = stored?.slotLevels === null ? {} : { ...inherited?.slotLevels, ...stored?.slotLevels };
-  if (!slots.length && isLevelToken(level)) warnings.push(`角色 ${role} 未启用，已丢弃岗位档位 ${level}`);
+  if (!slots.length && isLevelToken(level)) warnings.push(`角色 ${role} 未启用，已丢弃角色级档位 ${level}`);
   for (const [id, value] of Object.entries(overrides)) {
     if (value !== null && !slots.includes(id)) warnings.push(`角色 ${role} 未启用模型 ${id}，已丢弃档位 ${value}`);
   }

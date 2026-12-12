@@ -66,7 +66,7 @@ function setOrder(layer, role, ids) {
 function setLevel(layer, { role, slot, level }, capabilities) {
   assertRole(role);
   const binding = layer.roles?.[role]?.find(({ model }) => model === slot);
-  if (!binding) throw new Error(`岗位 ${role} 没有该模型绑定`);
+  if (!binding) throw new Error(`角色 ${role} 没有该模型绑定`);
   if (level === null) {
     delete binding.level;
     return;
@@ -74,7 +74,7 @@ function setLevel(layer, { role, slot, level }, capabilities) {
   if (!isLevelToken(level)) throw new Error('无效思考档位');
   const { model } = layer.models[slot];
   const levels = capabilities[model]?.levels;
-  if (!levels) throw new Error(`岗位 ${role} 模型 ${slot}（${model}）的思考档位未知，无法保存`);
+  if (!levels) throw new Error(`角色 ${role} 模型 ${slot}（${model}）的思考档位未知，无法保存`);
   if (!levels.includes(level)) throw new Error(levelConflictMessage(role, slot, model, level, levels));
   binding.level = level;
 }
@@ -99,7 +99,7 @@ function editModel(layer, { action, id, model, label, multimodal, roles }) {
     layer.models = { ...models, [id]: next };
   }
   if (roles === undefined) return;
-  if (!Array.isArray(roles) || new Set(roles).size !== roles.length) throw new Error('roles 必须是无重复的岗位数组');
+  if (!Array.isArray(roles) || new Set(roles).size !== roles.length) throw new Error('roles 必须是无重复的角色数组');
   roles.forEach(assertRole);
   for (const role of ROLE_NAMES) {
     const ids = (layer.roles?.[role] ?? []).map((binding) => binding.model);
